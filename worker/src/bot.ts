@@ -571,7 +571,7 @@ export class TelegramBot {
     if (actionType === 'clip') {
       const filename = clipKey.split('/').pop() || 'finished clip';
       return this.editMessage(chatId, messageId,
-        `<b>Choose the edit goal</b>\\n\\nClip: <code>${filename}</code>\\n\\nFirst choose what the edit should do. You will choose the visual look on the next screen, so you can combine both options.`,
+        `<b>Choose the edit goal</b>\n\nClip: <code>${filename}</code>\\n\\nFirst choose what the edit should do. You will choose the visual look on the next screen, so you can combine both options.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
           [{ text: '🎬 Full clip edit', callback_data: `em_${job.id}_${clipIndex}_s` }],
           [{ text: '⚡ Tight social cut · 35–60s', callback_data: `em_${job.id}_${clipIndex}_f` }],
@@ -585,7 +585,7 @@ export class TelegramBot {
         : 'Full clip edit';
       const presetCode = editPreset === 'social_shortform' ? 'f' : 's';
       return this.editMessage(chatId, messageId,
-        `<b>Choose a visual look</b>\\n\\nEdit goal: <b>${presetLabel}</b>\\n\\nThis look will be combined with your selected edit goal.`,
+        `<b>Choose a visual look</b>\n\nEdit goal: <b>${presetLabel}</b>\\n\\nThis look will be combined with your selected edit goal.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
           [
             { text: '🤖 Auto look', callback_data: `es_${job.id}_${clipIndex}_${presetCode}a` },
