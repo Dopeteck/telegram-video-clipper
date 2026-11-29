@@ -44,8 +44,14 @@ For support, contact the bot administrator.
 `;
 
 export type EditorVisualTreatment = 'auto' | 'standard' | 'podcast_monochrome';
+export type EditorEditPreset = 'standard' | 'social_shortform';
 
-export function parseEditStyleAction(action: string): { jobId: string; clipIndex: number; visualTreatment: EditorVisualTreatment } | null {
+export function parseEditStyleAction(action: string): {
+  jobId: string;
+  clipIndex: number;
+  visualTreatment: EditorVisualTreatment;
+  editPreset: EditorEditPreset;
+} | null {
   if (!action.startsWith('es_') || new TextEncoder().encode(action).byteLength > 64) return null;
 
   const parts = action.split('_');
@@ -54,17 +60,18 @@ export function parseEditStyleAction(action: string): { jobId: string; clipIndex
   const styleCode = parts.pop() || '';
   const clipIndex = Number(parts.pop());
   const jobId = parts.slice(1).join('_');
-  const visualTreatment = ({
-    a: 'auto',
-    s: 'standard',
-    p: 'podcast_monochrome',
-  } as const)[styleCode as 'a' | 's' | 'p'];
+  const selection = ({
+    a: { visualTreatment: 'auto', editPreset: 'standard' },
+    s: { visualTreatment: 'standard', editPreset: 'standard' },
+    p: { visualTreatment: 'podcast_monochrome', editPreset: 'standard' },
+    f: { visualTreatment: 'standard', editPreset: 'social_shortform' },
+  } as const)[styleCode as 'a' | 's' | 'p' | 'f'];
 
-  if (!jobId || !Number.isSafeInteger(clipIndex) || clipIndex < 0 || !visualTreatment) {
+  if (!jobId || !Number.isSafeInteger(clipIndex) || clipIndex < 0 || !selection) {
     return null;
   }
 
-  return { jobId, clipIndex, visualTreatment };
+  return { jobId, clipIndex, ...selection };
 }
 
 export function parseUploadAction(action: string): { actionType: 'cancel' | 'retry' | 'process'; uploadId: string } | null {
@@ -504,6 +511,7 @@ export class TelegramBot {
     const clipIndex = styleSelection ? styleSelection.clipIndex : Number(parts[parts.length - 1]);
     const jobId = styleSelection ? styleSelection.jobId : parts.slice(2, -1).join('_');
     const visualTreatment: EditorVisualTreatment = styleSelection?.visualTreatment || 'auto';
+    const editPreset: EditorEditPreset = styleSelection?.editPreset || 'standard';
 
     if (!['clip', 'confirm', 'style'].includes(actionType) || !jobId || !Number.isInteger(clipIndex) || clipIndex < 0) {
       return this.editMessage(chatId, messageId, '❌ Invalid editor selection.');
@@ -529,13 +537,14 @@ export class TelegramBot {
     if (actionType === 'clip') {
       const filename = clipKey.split('/').pop() || 'finished clip';
       return this.editMessage(chatId, messageId,
-        `<b>Choose an editing style</b>\n\nClip: <code>${filename}</code>\n\nPick the look you want. The original clip will never be overwritten.`,
+        `<b>Choose how to edit this clip</b>\n\nClip: <code>${filename}</code>\n\nThe tight social cut selects one focused 35–60 second passage, tightens long pauses, and adds English captions. The original will never be overwritten.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
           [
             { text: '🤖 Auto (AI chooses)', callback_data: `es_${job.id}_${clipIndex}_a` },
             { text: '🎬 Standard', callback_data: `es_${job.id}_${clipIndex}_s` },
           ],
           [{ text: '🎙 Podcast monochrome', callback_data: `es_${job.id}_${clipIndex}_p` }],
+          [{ text: '⚡ Tight social cut · 35–60s', callback_data: `es_${job.id}_${clipIndex}_f` }],
           [{ text: '🔙 Choose another clip', callback_data: 'edit_back' }],
         ] } });
     }
@@ -543,15 +552,18 @@ export class TelegramBot {
     // Older Telegram messages may still contain the previous confirmation button.
     // Keep it working and treat it as the default Auto treatment.
     const selectedTreatment = actionType === 'confirm' ? 'auto' : visualTreatment;
+    const selectedPreset: EditorEditPreset = actionType === 'confirm' ? 'standard' : editPreset;
     const treatmentLabels: Record<EditorVisualTreatment, string> = {
       auto: 'Auto (AI chooses)',
       standard: 'Standard',
       podcast_monochrome: 'Podcast monochrome',
     };
-    const treatmentLabel = treatmentLabels[selectedTreatment];
+    const treatmentLabel = selectedPreset === 'social_shortform'
+      ? 'Tight social cut (35–60 seconds)'
+      : treatmentLabels[selectedTreatment];
 
     await this.editMessage(chatId, messageId,
-      `⏳ <b>Starting the AI editor...</b>\n\nLook: <b>${treatmentLabel}</b>\nYour original clip will remain unchanged.`,
+      `⏳ <b>Starting the AI editor...</b>\n\nEdit: <b>${treatmentLabel}</b>\nYour original clip will remain unchanged.`,
       { parse_mode: 'HTML' });
 
     const token = this.env.GITHUB_TOKEN;
@@ -574,6 +586,8 @@ export class TelegramBot {
           catalog_key: 'broll/catalog.json',
           whisper_model: 'small',
           visual_treatment: selectedTreatment,
+          edit_preset: selectedPreset,
+          caption_mode: selectedPreset === 'social_shortform' ? 'force' : 'auto',
         } }),
       });
       if (!response.ok) {
@@ -581,7 +595,7 @@ export class TelegramBot {
         throw new Error(`GitHub returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
       }
       return this.editMessage(chatId, messageId,
-        `✅ <b>AI editing started</b>\n\nClip: <code>${clipKey.split('/').pop()}</code>\nLook: <b>${treatmentLabel}</b>\n\nThe edited video will be delivered right here in Telegram. You do not need to open GitHub. The original remains untouched.`,
+        `✅ <b>AI editing started</b>\n\nClip: <code>${clipKey.split('/').pop()}</code>\nEdit: <b>${treatmentLabel}</b>\n\nThe edited video will be delivered right here in Telegram. You do not need to open GitHub. The original remains untouched.`,
         { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() });
     } catch (error) {
       console.error('Editor workflow dispatch failed:', error);
