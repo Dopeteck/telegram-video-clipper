@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { TelegramBot, parseUploadAction, parseEditStyleAction } from '../src/bot';
+import { TelegramBot, parseUploadAction, parseEditStyleAction, parseEditPresetAction } from '../src/bot';
 import { TelegramMessage, TelegramUser, TelegramChat, TelegramCallbackQuery, TelegramWebhookUpdate } from '../src/types';
 
 // Mock fetch
@@ -73,6 +73,8 @@ describe('parseEditStyleAction', () => {
     ['es_job_0123456789abcdef0123456789abcdef_123456_2_s', 'job_0123456789abcdef0123456789abcdef_123456', 2, 'standard', 'standard'],
     ['es_job_0123456789abcdef0123456789abcdef_123456_1_p', 'job_0123456789abcdef0123456789abcdef_123456', 1, 'podcast_monochrome', 'standard'],
     ['es_job_0123456789abcdef0123456789abcdef_123456_0_f', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'standard', 'social_shortform'],
+    ['es_job_0123456789abcdef0123456789abcdef_123456_0_fp', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'podcast_monochrome', 'social_shortform'],
+    ['es_job_0123456789abcdef0123456789abcdef_123456_0_sa', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'auto', 'standard'],
   ])('parses Telegram editor callback %s', (callbackData, jobId, clipIndex, visualTreatment, editPreset) => {
     expect(parseEditStyleAction(callbackData)).toEqual({ jobId, clipIndex, visualTreatment, editPreset });
   });
@@ -84,6 +86,24 @@ describe('parseEditStyleAction', () => {
     `es_${'x'.repeat(70)}_0_a`,
   ])('rejects invalid or oversized editor callback data: %s', (callbackData) => {
     expect(parseEditStyleAction(callbackData)).toBeNull();
+  });
+});
+
+describe('parseEditPresetAction', () => {
+  it.each([
+    ['em_job_0123456789abcdef0123456789abcdef_123456_0_f', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'social_shortform'],
+    ['em_job_0123456789abcdef0123456789abcdef_123456_2_s', 'job_0123456789abcdef0123456789abcdef_123456', 2, 'standard'],
+  ])('parses edit-goal callback %s', (callbackData, jobId, clipIndex, editPreset) => {
+    expect(parseEditPresetAction(callbackData)).toEqual({ jobId, clipIndex, editPreset });
+  });
+
+  it.each([
+    'em_job_123_x_f',
+    'em_job_123_0_unknown',
+    'em__0_f',
+    `em_${'x'.repeat(70)}_0_f`,
+  ])('rejects malformed or oversized edit-goal callback data: %s', (callbackData) => {
+    expect(parseEditPresetAction(callbackData)).toBeNull();
   });
 });
 
