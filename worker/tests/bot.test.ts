@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { TelegramBot, parseUploadAction } from '../src/bot';
+import { TelegramBot, parseUploadAction, parseEditStyleAction } from '../src/bot';
 import { TelegramMessage, TelegramUser, TelegramChat, TelegramCallbackQuery, TelegramWebhookUpdate } from '../src/types';
 
 // Mock fetch
@@ -65,6 +65,25 @@ describe('parseUploadAction', () => {
       expect(parseUploadAction(callbackData)).toBeNull();
     }
   );
+});
+
+describe('parseEditStyleAction', () => {
+  it.each([
+    ['es_job_0123456789abcdef0123456789abcdef_123456_0_a', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'auto'],
+    ['es_job_0123456789abcdef0123456789abcdef_123456_2_s', 'job_0123456789abcdef0123456789abcdef_123456', 2, 'standard'],
+    ['es_job_0123456789abcdef0123456789abcdef_123456_1_p', 'job_0123456789abcdef0123456789abcdef_123456', 1, 'podcast_monochrome'],
+  ])('parses Telegram style callback %s', (callbackData, jobId, clipIndex, visualTreatment) => {
+    expect(parseEditStyleAction(callbackData)).toEqual({ jobId, clipIndex, visualTreatment });
+  });
+
+  it.each([
+    'es_job_123_x_a',
+    'es_job_123_0_unknown',
+    'es__0_a',
+    `es_${'x'.repeat(70)}_0_a`,
+  ])('rejects invalid or oversized style callback data: %s', (callbackData) => {
+    expect(parseEditStyleAction(callbackData)).toBeNull();
+  });
 });
 
 describe('TelegramBot', () => {
