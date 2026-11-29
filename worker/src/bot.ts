@@ -34,14 +34,38 @@ const HELP_MESSAGE = `
 2. Select a video from your gallery or record one
 3. Watch the upload progress
 4. Tap "Start Processing" on completed uploads
-5. Type /edit to choose a finished clip for AI editing
-6. Receive finished clips in Telegram
+5. Type /edit, choose a finished clip, then pick Auto, Podcast monochrome, or Standard
+6. Receive the edited copy directly in Telegram — no GitHub visit needed
 
 <b>Supported Formats:</b> MP4, MOV, MKV, WebM, M4V, AVI
 <b>Max File Size:</b> 2 GB
 
 For support, contact the bot administrator.
 `;
+
+export type EditorVisualTreatment = 'auto' | 'standard' | 'podcast_monochrome';
+
+export function parseEditStyleAction(action: string): { jobId: string; clipIndex: number; visualTreatment: EditorVisualTreatment } | null {
+  if (!action.startsWith('es_') || new TextEncoder().encode(action).byteLength > 64) return null;
+
+  const parts = action.split('_');
+  if (parts.length < 5) return null;
+
+  const styleCode = parts.pop() || '';
+  const clipIndex = Number(parts.pop());
+  const jobId = parts.slice(1).join('_');
+  const visualTreatment = ({
+    a: 'auto',
+    s: 'standard',
+    p: 'podcast_monochrome',
+  } as const)[styleCode as 'a' | 's' | 'p'];
+
+  if (!jobId || !Number.isSafeInteger(clipIndex) || clipIndex < 0 || !visualTreatment) {
+    return null;
+  }
+
+  return { jobId, clipIndex, visualTreatment };
+}
 
 export function parseUploadAction(action: string): { actionType: 'cancel' | 'retry' | 'process'; uploadId: string } | null {
   const match = action.match(/^upload_(cancel|retry|process)_(.+)$/);
@@ -201,7 +225,7 @@ export class TelegramBot {
         if (data.startsWith('job_')) {
           return this.handleJobAction(chatId, messageId, userId, data);
         }
-        if (data.startsWith('edit_')) {
+        if (data.startsWith('edit_') || data.startsWith('es_')) {
           return this.handleEditAction(chatId, messageId, userId, data);
         }
     }
@@ -474,11 +498,14 @@ export class TelegramBot {
   }
 
   private async handleEditAction(chatId: number, messageId: number, userId: number, action: string): Promise<ApiResponse> {
+    const styleSelection = parseEditStyleAction(action);
     const parts = action.split('_');
-    const actionType = parts[1];
-    const clipIndex = Number(parts[parts.length - 1]);
-    const jobId = parts.slice(2, -1).join('_');
-    if (!['clip', 'confirm'].includes(actionType) || !jobId || !Number.isInteger(clipIndex) || clipIndex < 0) {
+    const actionType = styleSelection ? 'style' : parts[1];
+    const clipIndex = styleSelection ? styleSelection.clipIndex : Number(parts[parts.length - 1]);
+    const jobId = styleSelection ? styleSelection.jobId : parts.slice(2, -1).join('_');
+    const visualTreatment: EditorVisualTreatment = styleSelection?.visualTreatment || 'auto';
+
+    if (!['clip', 'confirm', 'style'].includes(actionType) || !jobId || !Number.isInteger(clipIndex) || clipIndex < 0) {
       return this.editMessage(chatId, messageId, '❌ Invalid editor selection.');
     }
 
@@ -502,18 +529,35 @@ export class TelegramBot {
     if (actionType === 'clip') {
       const filename = clipKey.split('/').pop() || 'finished clip';
       return this.editMessage(chatId, messageId,
-        `<b>Start AI editing?</b>\n\nClip: <code>${filename}</code>\n\nThe editor will add captions and use matching footage from your rights-cleared B-roll library when suitable. It will not overwrite the original clip.`,
+        `<b>Choose an editing style</b>\\n\\nClip: <code>${filename}</code>\\n\\nPick the look you want. The original clip will never be overwritten.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
-          [{ text: '🚀 Start editing', callback_data: `edit_confirm_${job.id}_${clipIndex}` }],
+          [
+            { text: '🤖 Auto (AI chooses)', callback_data: `es_${job.id}_${clipIndex}_a` },
+            { text: '🎬 Standard', callback_data: `es_${job.id}_${clipIndex}_s` },
+          ],
+          [{ text: '🎙 Podcast monochrome', callback_data: `es_${job.id}_${clipIndex}_p` }],
           [{ text: '🔙 Choose another clip', callback_data: 'edit_back' }],
         ] } });
     }
 
-    await this.editMessage(chatId, messageId, '⏳ <b>Starting the AI editor...</b>\n\nYour original clip will remain unchanged.', { parse_mode: 'HTML' });
+    // Older Telegram messages may still contain the previous confirmation button.
+    // Keep it working and treat it as the default Auto treatment.
+    const selectedTreatment = actionType === 'confirm' ? 'auto' : visualTreatment;
+    const treatmentLabels: Record<EditorVisualTreatment, string> = {
+      auto: 'Auto (AI chooses)',
+      standard: 'Standard',
+      podcast_monochrome: 'Podcast monochrome',
+    };
+    const treatmentLabel = treatmentLabels[selectedTreatment];
+
+    await this.editMessage(chatId, messageId,
+      `⏳ <b>Starting the AI editor...</b>\\n\\nLook: <b>${treatmentLabel}</b>\\nYour original clip will remain unchanged.`,
+      { parse_mode: 'HTML' });
+
     const token = this.env.GITHUB_TOKEN;
     const repository = (this.env.EDITOR_GITHUB_REPO || 'Dopeteck/telegram-video-editor').trim();
     if (!token) {
-      return this.editMessage(chatId, messageId, '❌ Editor dispatch is not configured. The Worker is missing its GitHub token.');
+      return this.editMessage(chatId, messageId, '❌ The editor connection is not configured yet. Please contact the bot administrator.');
     }
     try {
       const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/edit-clip.yml/dispatches`, {
@@ -525,19 +569,24 @@ export class TelegramBot {
           'User-Agent': 'telegram-video-clipper-worker',
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ ref: 'main', inputs: { clip_key: clipKey, catalog_key: 'broll/catalog.json', whisper_model: 'small' } }),
+        body: JSON.stringify({ ref: 'main', inputs: {
+          clip_key: clipKey,
+          catalog_key: 'broll/catalog.json',
+          whisper_model: 'small',
+          visual_treatment: selectedTreatment,
+        } }),
       });
       if (!response.ok) {
         const detail = (await response.text()).slice(0, 300);
         throw new Error(`GitHub returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
       }
       return this.editMessage(chatId, messageId,
-        `✅ <b>AI editing started</b>\n\nClip: <code>${clipKey.split('/').pop()}</code>\nThe editor is now running. When finished, it will send the edited video here in Telegram.\n\n<a href="https://github.com/${repository}/actions/workflows/edit-clip.yml">View editor progress</a>`,
+        `✅ <b>AI editing started</b>\\n\\nClip: <code>${clipKey.split('/').pop()}</code>\\nLook: <b>${treatmentLabel}</b>\\n\\nThe edited video will be delivered right here in Telegram. You do not need to open GitHub. The original remains untouched.`,
         { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() });
     } catch (error) {
       console.error('Editor workflow dispatch failed:', error);
       return this.editMessage(chatId, messageId,
-        `❌ <b>Could not start the editor</b>\n\n${error instanceof Error ? error.message : 'Unknown GitHub error'}\n\nCheck that the Worker GitHub token has Actions write access to ${repository}.`,
+        `❌ <b>Could not start the editor</b>\\n\\n${error instanceof Error ? error.message : 'Unknown error'}\\n\\nPlease try again later or contact the bot administrator.`,
         { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() });
     }
   }
