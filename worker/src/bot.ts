@@ -529,7 +529,7 @@ export class TelegramBot {
     if (actionType === 'clip') {
       const filename = clipKey.split('/').pop() || 'finished clip';
       return this.editMessage(chatId, messageId,
-        `<b>Choose an editing style</b>\\n\\nClip: <code>${filename}</code>\\n\\nPick the look you want. The original clip will never be overwritten.`,
+        `<b>Choose an editing style</b>\n\nClip: <code>${filename}</code>\n\nPick the look you want. The original clip will never be overwritten.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
           [
             { text: '🤖 Auto (AI chooses)', callback_data: `es_${job.id}_${clipIndex}_a` },
@@ -551,7 +551,7 @@ export class TelegramBot {
     const treatmentLabel = treatmentLabels[selectedTreatment];
 
     await this.editMessage(chatId, messageId,
-      `⏳ <b>Starting the AI editor...</b>\\n\\nLook: <b>${treatmentLabel}</b>\\nYour original clip will remain unchanged.`,
+      `⏳ <b>Starting the AI editor...</b>\n\nLook: <b>${treatmentLabel}</b>\nYour original clip will remain unchanged.`,
       { parse_mode: 'HTML' });
 
     const token = this.env.GITHUB_TOKEN;
@@ -581,12 +581,12 @@ export class TelegramBot {
         throw new Error(`GitHub returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
       }
       return this.editMessage(chatId, messageId,
-        `✅ <b>AI editing started</b>\\n\\nClip: <code>${clipKey.split('/').pop()}</code>\\nLook: <b>${treatmentLabel}</b>\\n\\nThe edited video will be delivered right here in Telegram. You do not need to open GitHub. The original remains untouched.`,
+        `✅ <b>AI editing started</b>\n\nClip: <code>${clipKey.split('/').pop()}</code>\nLook: <b>${treatmentLabel}</b>\n\nThe edited video will be delivered right here in Telegram. You do not need to open GitHub. The original remains untouched.`,
         { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() });
     } catch (error) {
       console.error('Editor workflow dispatch failed:', error);
       return this.editMessage(chatId, messageId,
-        `❌ <b>Could not start the editor</b>\\n\\n${error instanceof Error ? error.message : 'Unknown error'}\\n\\nPlease try again later or contact the bot administrator.`,
+        `❌ <b>Could not start the editor</b>\n\n${error instanceof Error ? error.message : 'Unknown error'}\n\nPlease try again later or contact the bot administrator.`,
         { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() });
     }
   }
