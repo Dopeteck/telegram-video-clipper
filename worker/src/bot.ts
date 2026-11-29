@@ -537,7 +537,7 @@ export class TelegramBot {
     if (actionType === 'clip') {
       const filename = clipKey.split('/').pop() || 'finished clip';
       return this.editMessage(chatId, messageId,
-        `<b>Choose how to edit this clip</b>\\n\\nClip: <code>${filename}</code>\\n\\nThe tight social cut selects one focused 35–60 second passage, tightens long pauses, and adds English captions. The original will never be overwritten.`,
+        `<b>Choose how to edit this clip</b>\n\nClip: <code>${filename}</code>\n\nThe tight social cut selects one focused 35–60 second passage, tightens long pauses, and adds English captions. The original will never be overwritten.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
           [
             { text: '🤖 Auto (AI chooses)', callback_data: `es_${job.id}_${clipIndex}_a` },
@@ -563,7 +563,7 @@ export class TelegramBot {
       : treatmentLabels[selectedTreatment];
 
     await this.editMessage(chatId, messageId,
-      `⏳ <b>Starting the AI editor...</b>\\n\\nEdit: <b>${treatmentLabel}</b>\\nYour original clip will remain unchanged.`,
+      `⏳ <b>Starting the AI editor...</b>\n\nEdit: <b>${treatmentLabel}</b>\nYour original clip will remain unchanged.`,
       { parse_mode: 'HTML' });
 
     const token = this.env.GITHUB_TOKEN;
