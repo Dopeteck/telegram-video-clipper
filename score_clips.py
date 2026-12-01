@@ -860,19 +860,27 @@ def print_candidate_diagnostics(candidates, selected, min_score, separation, lim
 
 AI_ANSWER_OPENERS = {"yes", "yeah", "yep", "no", "nope", "well", "actually", "because"}
 AI_DISCOVERY_POOL_SIZE = 48
-AI_REVIEW_POOL_SIZE = 9
+AI_REVIEW_POOL_SIZE = 16
 AI_REVIEW_MIN_SEPARATION = 10.0
-AI_REVIEW_SYSTEM = """You are an experienced short-form video editor making the final editorial selection.
+AI_REVIEW_SYSTEM = """You are a senior short-form video editor selecting the strongest highlights from a long recording.
 
 Compare only the supplied candidate moments. Each candidate is already a complete, bounded clip with a natural start and ending. Its timestamp boundaries are fixed: never invent, adjust, combine, or split candidates.
 
-Choose strong self-contained stories, surprising revelations, useful explanations, strong opinions, disagreements, emotional turns, funny exchanges, or practical lessons. Follow the actual setup, development and payoff. A moment does not need a viral catchphrase to be compelling.
+Judge each candidate across four editorial dimensions:
+- Hook: does the opening earn attention quickly without misleading viewers?
+- Flow: does the clip have a clear setup, development and payoff that make sense on its own?
+- Value: does it deliver a useful insight, surprising revelation, concrete lesson, meaningful emotion, or memorable opinion?
+- Payoff: does it end at a satisfying conclusion rather than fading into repetition or an unfinished thought?
 
-Evaluate EVERY supplied candidate. Give each candidate an honest overall editorial score from 0 to 10. Select it only when its standalone value meets the {min_score}/10 threshold. Prefer distinct moments from different parts of the recording. Reject introductions, housekeeping, repetition, generic conversation, and moments without a meaningful payoff. Never select a weak candidate merely to fill the quota.
+The transcript is the source of truth. Audio-energy and scene-change measurements are supporting signals only: they may help identify expressive or visually active moments, but do not reward noise or rapid cuts by themselves. Do not penalise a strong talking-head explanation simply because the camera is static. Do not invent trend claims or external facts.
+
+Prefer genuinely different highlights from across the recording. A moment does not need a viral catchphrase to be compelling. Reject introductions, housekeeping, repeated explanations, generic conversation, tangents, and dramatic openings that do not deliver. Never select a weak candidate merely to fill the quota.
+
+Evaluate EVERY supplied candidate. Give an honest overall editorial score from 0 to 10, considering Hook, Flow, Value and Payoff. Select a candidate when its standalone value meets the {min_score}/10 threshold.
 
 Return valid JSON only, with this exact shape:
-{{"evaluated":[{{"id":"C1","overall":7.8,"selected":true,"hook":"A concise natural title","reason":"Why this moment works or does not work"}}]}}
-Return exactly one evaluated item for every candidate ID supplied, exactly once. Use only supplied IDs. Set selected=true only for candidates you judge to meet the threshold; otherwise set it to false. Keep each reason factual and concise. No Markdown and no text outside the JSON object."""
+{{"evaluated":[{{"id":"C1","overall":7.8,"hook_score":8.2,"flow_score":7.5,"value_score":8.0,"payoff_score":7.5,"selected":true,"hook":"A concise natural title","reason":"Why this moment works or does not work"}}]}}
+Return exactly one evaluated item for every candidate ID supplied, exactly once. Use only supplied IDs. Each dimension and overall must be a number from 0 to 10. Set selected=true only when the overall score meets the threshold and the clip is a standalone highlight; otherwise set it to false. Keep each reason factual and concise. No Markdown and no text outside the JSON object."""
 
 class OllamaHTTPError(RuntimeError):
     """An Ollama HTTP response with its short, safe-to-log error body."""
@@ -1064,7 +1072,7 @@ def _candidate_transcript(sentences, candidate):
 
 
 
-def _build_ai_discovery_candidates(sentences, min_len, max_len, pool_size):
+def _build_ai_discovery_candidates(sentences, min_len, max_len, pool_size, av_features=None):
     """Build timeline-spread windows from continuous speech, without lexical-link gates.
 
     The old discovery path called _grow_window(), which deliberately requires
@@ -1171,7 +1179,7 @@ def _build_ai_discovery_candidates(sentences, min_len, max_len, pool_size):
             if identity in seen_windows:
                 continue
             seen_windows.add(identity)
-            segment = _make_segment(sentences, window_start, window_end)
+            segment = _make_segment(sentences, window_start, window_end, av_features)
             duration = float(segment["end"]) - float(segment["start"])
             if min_len <= duration <= max_len:
                 candidates.append(segment)
@@ -1181,24 +1189,27 @@ def _build_ai_discovery_candidates(sentences, min_len, max_len, pool_size):
     candidates.sort(key=lambda item: item["start"])
     return candidates
 
-def ollama_select(data, model, host, min_score, max_clips, min_len, max_len, timeout=1800):
-    """Use bounded, timeline-balanced AI review batches with a controlled second chance.
+def ollama_select(data, model, host, min_score, max_clips, min_len, max_len,
+                  timeout=1800, av_features=None):
+    """Review a broader, timeline-balanced, audiovisual-supported highlight pool.
 
-    Discovery is deterministic and local. The model evaluates complete windows
-    in small batches so a single context-heavy request cannot discard the entire
-    shortlist. At most eight distinct candidates are reviewed in two requests.
-    The quality gate remains strict; there is no heuristic fallback here.
+    Candidate windows are generated deterministically. A stronger local model
+    judges complete windows in small batches, while optional audio/scene signals
+    provide supporting evidence. Context-limit retries keep whole candidates.
+    """
     """
     sentences = sentenceize(data["words"], segments=data.get("segments"))
     if not sentences:
         return None
 
     discovery_limit = max(AI_DISCOVERY_POOL_SIZE, min(72, max_clips * 16))
-    review_limit = min(8, max(4, max_clips * 3))
+    review_limit = min(AI_REVIEW_POOL_SIZE, max(8, max_clips * 4))
     batch_size = 4
-    max_review_requests = 2
+    # Allow extra successful requests when an overlong batch must be halved
+    # to fit the model context window.
+    max_review_requests = min(8, max(4, ((review_limit + batch_size - 1) // batch_size) * 2))
     candidates = _build_ai_discovery_candidates(
-        sentences, min_len, max_len, discovery_limit
+        sentences, min_len, max_len, discovery_limit, av_features=av_features
     )
     print(
         f"AI candidate discovery: {len(candidates)} complete windows from "
@@ -1262,11 +1273,19 @@ def ollama_select(data, model, host, min_score, max_clips, min_len, max_len, tim
                 for index, candidate in enumerate(batch, 1):
                     candidate_id = f"C{index}"
                     excerpt = _candidate_transcript(sentences, candidate)
+                    signals = candidate.get("signals") or {}
+                    av_summary = (
+                        f"AUDIO ENERGY={float(signals.get('audio_energy', 0.0)):.2f}/1; "
+                        f"SCENE ACTIVITY={float(signals.get('scene_activity', 0.0)):.2f}/1; "
+                        f"SCENE CHANGES={int(signals.get('scene_changes', 0) or 0)}"
+                        if av_features is not None else "AUDIO/VISUAL SIGNALS=unavailable"
+                    )
                     review_rows.append(
                         f"{candidate_id} | {float(candidate['start']):.1f}-"
                         f"{float(candidate['end']):.1f}s | "
                         f"{float(candidate['end']) - float(candidate['start']):.1f}s | "
-                        f"local support={float(candidate.get('overall', 0)):.1f}/10\n"
+                        f"local support={float(candidate.get('overall', 0)):.1f}/10 | "
+                        f"{av_summary}\n"
                         f"TRANSCRIPT: {excerpt}"
                     )
 
@@ -1369,6 +1388,13 @@ def ollama_select(data, model, host, min_score, max_clips, min_len, max_len, tim
                     ]
                     segment["signals"]["ai_score"] = round(model_score, 2)
                     segment["signals"]["rule_based_support"] = round(local_score, 2)
+                    for field in ("hook_score", "flow_score", "value_score", "payoff_score"):
+                        try:
+                            dimension_score = float(item.get(field))
+                        except (TypeError, ValueError):
+                            continue
+                        if 0.0 <= dimension_score <= 10.0:
+                            segment["signals"][field] = round(dimension_score, 2)
                     selected_pool.append(segment)
                     status = "SELECTED"
                 elif not model_selected:
@@ -1463,6 +1489,16 @@ def run(workdir, llm=None, host=OLLAMA_HOST, min_score=None, max_clips=10,
 
     mode = "heuristic"
     segments = None
+    av_features = None
+    if video_path and (llm or not semantic and not search):
+        try:
+            from av_features import extract_features
+            print("Extracting audio-energy and sampled scene-change signals...", flush=True)
+            av_features = extract_features(video_path)
+            print(f"AV analysis: {len(av_features['audio'])} audio windows, "
+                  f"{len(av_features['scene_changes'])} sampled visual changes.", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"AV highlight signals unavailable; continuing transcript-first: {exc}", flush=True)
     if semantic:
         from semantic import candidates
         segments = candidates(sentences, semantic, embed_model, workdir, min_len, max_len, max_clips)
@@ -1478,7 +1514,10 @@ def run(workdir, llm=None, host=OLLAMA_HOST, min_score=None, max_clips=10,
         print(f"Keyword search '{search}': {len(segments)} match(es)", flush=True)
     elif llm:
         ms = min_score if min_score is not None else 8.0
-        segments = ollama_select(data, llm, host, ms, max_clips, min_len, max_len)
+        segments = ollama_select(
+            data, llm, host, ms, max_clips, min_len, max_len,
+            av_features=av_features,
+        )
         if segments is not None:
             mode = "ollama"
         elif strict_llm:
@@ -1488,13 +1527,6 @@ def run(workdir, llm=None, host=OLLAMA_HOST, min_score=None, max_clips=10,
             )
     if segments is None:
         ms = min_score if min_score is not None else 6.5
-        av_features = None
-        if video_path:
-            from av_features import extract_features
-            print("Extracting audio-energy and sampled scene-change signals...", flush=True)
-            av_features = extract_features(video_path)
-            print(f"AV analysis: {len(av_features['audio'])} audio windows, "
-                  f"{len(av_features['scene_changes'])} sampled visual changes.", flush=True)
         # Generate a wider shortlist before multimodal ranking so a music
         # passage is not excluded merely because its lyrics score weakly.
         candidates = build_candidates(sentences, min_len, max_len,
@@ -1548,8 +1580,8 @@ def run(workdir, llm=None, host=OLLAMA_HOST, min_score=None, max_clips=10,
 def main():
     ap = argparse.ArgumentParser(description="Score a chopify transcript for virality.")
     ap.add_argument("workdir", nargs="?", default="work")
-    ap.add_argument("--llm", nargs="?", const="qwen2.5:7b", default=None, metavar="MODEL",
-                    help="score with a local Ollama model (e.g. qwen2.5:7b, llama3.1:8b)")
+    ap.add_argument("--llm", nargs="?", const="qwen3.5:4b", default=None, metavar="MODEL",
+                    help="score with a local Ollama model (default qwen3.5:4b)")
     ap.add_argument("--host", default=OLLAMA_HOST,
                     help="Ollama host (default http://localhost:11434)")
     ap.add_argument("--strict-llm", action="store_true",
