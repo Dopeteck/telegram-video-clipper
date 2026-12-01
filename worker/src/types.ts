@@ -85,6 +85,16 @@ export interface Job {
   clips_json?: string | null;
 }
 
+export interface EditorSession {
+  telegram_user_id: number;
+  telegram_chat_id: number;
+  prompt_message_id: number;
+  clip_key: string;
+  visual_treatment: 'auto' | 'standard' | 'podcast_monochrome';
+  edit_preset: 'standard' | 'social_shortform';
+  created_at: number;
+}
+
 export interface TelegramInitData {
   query_id?: string;
   user?: TelegramUser;
