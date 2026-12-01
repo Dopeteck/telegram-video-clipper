@@ -107,7 +107,7 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
         calls.append(payload)
         assert payload["model"] == "qwen3.5:9b"
         assert payload["options"]["num_ctx"] == 8192
-        assert "final editorial selection" in payload["messages"][0]["content"]
+        assert "senior short-form video editor" in payload["messages"][0]["content"]
         assert "Hook, Flow, Value and Payoff" in payload["messages"][0]["content"]
         prompt = payload["messages"][1]["content"]
         assert "AUDIO ENERGY=0.72/1" in prompt
