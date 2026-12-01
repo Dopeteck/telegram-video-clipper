@@ -112,9 +112,7 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
         prompt = payload["messages"][1]["content"]
         assert "AUDIO ENERGY=0.72/1" in prompt
         assert "SCENE CHANGES=5" in prompt
-        assert payload["messages"][1]["images"] == [
-            "sheet-1", "sheet-2", "sheet-3", "sheet-4"
-        ]
+        assert payload["messages"][1]["images"] == ["sheet-1"]
         assert "START, MIDDLE and END" in prompt
         assert "C1 | 0.0-79.0s" in prompt
         assert "The founder explains the difficult decision." in prompt
