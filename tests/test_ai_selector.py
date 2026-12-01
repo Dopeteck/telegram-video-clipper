@@ -196,6 +196,30 @@ def test_ai_discovery_finds_time_balanced_windows_in_a_long_varied_transcript():
         )
 
 
+def test_ai_discovery_uses_active_audio_to_bridge_a_performance_pause():
+    groups = [
+        _group(f"The performance continues through section {index}.", index * 19, index * 19 + 9)
+        for index in range(6)
+    ]
+    active_audio = {
+        "audio": [(float(t), 0.9) for t in range(0, 110)],
+        "scene_changes": [],
+    }
+
+    transcript_only = score_clips._build_ai_discovery_candidates(
+        groups, min_len=60, max_len=180, pool_size=1
+    )
+    audiovisual = score_clips._build_ai_discovery_candidates(
+        groups, min_len=60, max_len=180, pool_size=1,
+        av_features=active_audio,
+    )
+
+    assert transcript_only == []
+    assert audiovisual
+    assert audiovisual[0]["start"] == 0.0
+    assert audiovisual[0]["end"] >= 60.0
+
+
 def test_ai_discovery_does_not_join_windows_across_a_long_pause():
     groups = []
     for index in range(90):
