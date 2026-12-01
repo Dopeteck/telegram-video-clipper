@@ -274,7 +274,7 @@ describe('TelegramBot', () => {
         'Must communicate: addictive design and effects on young people.',
         'Exclude: unrelated company acquisitions and stock prices.',
         'CTA: encourage healthier platform design.',
-      ].join('\\n');
+      ].join('\n');
       (bot as any).db.getEditorSession.mockResolvedValueOnce({
         telegram_user_id: 123,
         telegram_chat_id: 123,
@@ -507,6 +507,9 @@ describe('TelegramBot', () => {
           body: expect.stringContaining('start'),
         })
       );
+      const request = mockFetch.mock.calls.find(([url]) => String(url).endsWith('/setMyCommands'));
+      const payload = JSON.parse(request![1].body as string);
+      expect(payload.commands.map((command: { command: string }) => command.command)).toContain('cancel');
     });
   });
 
