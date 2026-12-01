@@ -1,4 +1,4 @@
-import { Env, TelegramWebhookUpdate, TelegramMessage, TelegramUser, TelegramReplyKeyboardMarkup, TelegramKeyboardButton, TelegramWebAppInfo, ApiResponse, TelegramCallbackQuery, TelegramInlineQuery, TelegramInlineKeyboardButton, TelegramInlineKeyboardMarkup, Job } from './types';
+import { Env, TelegramWebhookUpdate, TelegramMessage, TelegramUser, TelegramReplyKeyboardMarkup, TelegramKeyboardButton, TelegramWebAppInfo, ApiResponse, TelegramCallbackQuery, TelegramInlineQuery, TelegramInlineKeyboardButton, TelegramInlineKeyboardMarkup, Job, EditorSession } from './types';
 import { validateTelegramInitData, createApiResponse, sanitizeFilename, validateMimeType, validateFileExtension, getExtensionFromMimeType } from './utils';
 import { Database } from './db';
 import { R2Uploader } from './r2';
@@ -34,8 +34,10 @@ const HELP_MESSAGE = `
 2. Select a video from your gallery or record one
 3. Watch the upload progress
 4. Tap "Start Processing" on completed uploads
-5. Type /edit, choose a finished clip, select the edit goal, then choose a visual look to combine with it
-6. Receive the edited copy directly in Telegram — no GitHub visit needed
+5. Type /edit, choose a finished clip and an edit goal
+6. For a social cut, send the campaign brief when the bot asks for it; the editor will then start automatically
+7. Receive the edited copy directly in Telegram — no GitHub visit needed
+8. Type /cancel to cancel a pending campaign-brief prompt
 
 <b>Supported Formats:</b> MP4, MOV, MKV, WebM, M4V, AVI
 <b>Max File Size:</b> 2 GB
@@ -199,7 +201,22 @@ export class TelegramBot {
     }
 
     if (message.text === '/edit' || message.text === '✂️ Edit a Clipped Video') {
+      await this.db.deleteEditorSession(userId);
       return this.showEditableClips(chatId, userId);
+    }
+
+    if (message.text === '/cancel') {
+      const session = await this.db.getEditorSession(userId);
+      if (!session) {
+        return this.sendMessage(chatId, 'There is no pending campaign-brief request to cancel.');
+      }
+      await this.db.deleteEditorSession(userId);
+      return this.editMessage(
+        session.telegram_chat_id,
+        session.prompt_message_id,
+        '✖️ <b>Campaign edit cancelled.</b> Your original clip has not been changed.',
+        { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() },
+      );
     }
 
     if (message.text === '/whoami') {
@@ -224,6 +241,13 @@ export class TelegramBot {
 
     if (message.text === '❓ Help') {
       return this.sendMessage(chatId, HELP_MESSAGE, { parse_mode: 'HTML', reply_markup: keyboard });
+    }
+
+    if (message.text) {
+      const editorSession = await this.db.getEditorSession(userId);
+      if (editorSession) {
+        return this.handleCampaignBriefMessage(chatId, editorSession, message.text);
+      }
     }
 
     if (message.document || message.video) {
@@ -253,7 +277,16 @@ export class TelegramBot {
       case 'help':
         return this.editMessage(chatId, messageId, HELP_MESSAGE, { parse_mode: 'HTML' });
       case 'edit_back':
+        await this.db.deleteEditorSession(userId);
         return this.showEditableClips(chatId, userId, messageId);
+      case 'edit_campaign_cancel':
+        await this.db.deleteEditorSession(userId);
+        return this.editMessage(
+          chatId,
+          messageId,
+          '✖️ <b>Campaign edit cancelled.</b> Your original clip has not been changed.',
+          { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() },
+        );
       case 'upload_video':
         return this.sendMessage(chatId, 'Tap the button below to upload a video:', {
           reply_markup: this.getMainKeyboard(),
@@ -537,6 +570,133 @@ export class TelegramBot {
     }
   }
 
+  private async startEditorWorkflow(
+    chatId: number,
+    messageId: number,
+    clipKey: string,
+    visualTreatment: EditorVisualTreatment,
+    editPreset: EditorEditPreset,
+    campaignBrief?: string,
+  ): Promise<ApiResponse> {
+    const token = this.env.GITHUB_TOKEN;
+    const repository = (this.env.EDITOR_GITHUB_REPO || 'Dopeteck/telegram-video-editor').trim();
+    if (!token) {
+      return this.editMessage(
+        chatId,
+        messageId,
+        '❌ The editor connection is not configured yet. Please contact the bot administrator.',
+        { parse_mode: 'HTML' },
+      );
+    }
+
+    const treatmentLabels: Record<EditorVisualTreatment, string> = {
+      auto: 'Auto (AI chooses)',
+      standard: 'Standard',
+      podcast_monochrome: 'Podcast monochrome',
+    };
+    const presetLabels: Record<EditorEditPreset, string> = {
+      standard: 'Full clip edit',
+      social_shortform: 'Tight social cut (35–60s)',
+    };
+    const treatmentLabel = `${presetLabels[editPreset]} + ${treatmentLabels[visualTreatment]}`;
+
+    await this.editMessage(
+      chatId,
+      messageId,
+      `⏳ <b>Starting the AI editor...</b>\\n\\nEdit: <b>${treatmentLabel}</b>\\nYour original clip will remain unchanged.`,
+      { parse_mode: 'HTML' },
+    );
+
+    try {
+      const inputs: Record<string, string> = {
+        clip_key: clipKey,
+        catalog_key: 'broll/catalog.json',
+        whisper_model: 'small',
+        visual_treatment: visualTreatment,
+        edit_preset: editPreset,
+        caption_mode: editPreset === 'social_shortform' ? 'force' : 'auto',
+      };
+      if (editPreset === 'social_shortform') {
+        inputs.campaign_brief = campaignBrief || '';
+      }
+
+      const response = await fetch(
+        `https://api.github.com/repos/${repository}/actions/workflows/edit-clip.yml/dispatches`,
+        {
+          method: 'POST',
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'Authorization': `Bearer ${token}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'telegram-video-clipper-worker',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ ref: 'main', inputs }),
+        },
+      );
+      if (!response.ok) {
+        const detail = (await response.text()).slice(0, 300);
+        throw new Error(`GitHub returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+      }
+
+      return this.editMessage(
+        chatId,
+        messageId,
+        `✅ <b>AI editing started</b>\\n\\nClip: <code>${clipKey.split('/').pop()}</code>\\nEdit: <b>${treatmentLabel}</b>${editPreset === 'social_shortform' ? '\\nCampaign brief received and attached.' : ''}\\n\\nThe edited video will be delivered right here in Telegram. You do not need to open GitHub. The original remains untouched.`,
+        { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() },
+      );
+    } catch (error) {
+      console.error('Editor workflow dispatch failed:', error);
+      return this.editMessage(
+        chatId,
+        messageId,
+        `❌ <b>Could not start the editor</b>\\n\\n${error instanceof Error ? error.message : 'Unknown error'}\\n\\nPlease try sending the campaign brief again or contact the bot administrator.`,
+        { parse_mode: 'HTML' },
+      );
+    }
+  }
+
+  private async handleCampaignBriefMessage(
+    chatId: number,
+    session: EditorSession,
+    rawBrief: string,
+  ): Promise<ApiResponse> {
+    if (chatId !== session.telegram_chat_id) {
+      return this.sendMessage(chatId, 'Please send the campaign brief in the same chat where you selected the clip.');
+    }
+
+    const campaignBrief = rawBrief.trim();
+    if (campaignBrief.length < 30) {
+      return this.editMessage(
+        session.telegram_chat_id,
+        session.prompt_message_id,
+        '⚠️ <b>The campaign brief is too short.</b>\\n\\nPlease include the campaign goal, audience, key messages, exclusions, and call to action. Send at least 30 characters, or use /cancel.',
+        { parse_mode: 'HTML' },
+      );
+    }
+    if (campaignBrief.length > 4000) {
+      return this.editMessage(
+        session.telegram_chat_id,
+        session.prompt_message_id,
+        '⚠️ <b>The campaign brief is too long.</b>\\n\\nTelegram campaign briefs are limited to 4,000 characters. Please shorten it and send again, or use /cancel.',
+        { parse_mode: 'HTML' },
+      );
+    }
+
+    const result = await this.startEditorWorkflow(
+      session.telegram_chat_id,
+      session.prompt_message_id,
+      session.clip_key,
+      session.visual_treatment,
+      session.edit_preset,
+      campaignBrief,
+    );
+    if (result.ok) {
+      await this.db.deleteEditorSession(session.telegram_user_id);
+    }
+    return result;
+  }
+
   private async handleEditAction(chatId: number, messageId: number, userId: number, action: string): Promise<ApiResponse> {
     const styleSelection = parseEditStyleAction(action);
     const modeSelection = parseEditPresetAction(action);
@@ -611,47 +771,41 @@ export class TelegramBot {
     };
     const treatmentLabel = `${presetLabels[selectedPreset]} + ${treatmentLabels[selectedTreatment]}`;
 
-    await this.editMessage(chatId, messageId,
-      `⏳ <b>Starting the AI editor...</b>\n\nEdit: <b>${treatmentLabel}</b>\nYour original clip will remain unchanged.`,
-      { parse_mode: 'HTML' });
-
-    const token = this.env.GITHUB_TOKEN;
-    const repository = (this.env.EDITOR_GITHUB_REPO || 'Dopeteck/telegram-video-editor').trim();
-    if (!token) {
-      return this.editMessage(chatId, messageId, '❌ The editor connection is not configured yet. Please contact the bot administrator.');
-    }
-    try {
-      const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/edit-clip.yml/dispatches`, {
-        method: 'POST',
-        headers: {
-          'Accept': 'application/vnd.github+json',
-          'Authorization': `Bearer ${token}`,
-          'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'telegram-video-clipper-worker',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ ref: 'main', inputs: {
-          clip_key: clipKey,
-          catalog_key: 'broll/catalog.json',
-          whisper_model: 'small',
-          visual_treatment: selectedTreatment,
-          edit_preset: selectedPreset,
-          caption_mode: selectedPreset === 'social_shortform' ? 'force' : 'auto',
-        } }),
-      });
-      if (!response.ok) {
-        const detail = (await response.text()).slice(0, 300);
-        throw new Error(`GitHub returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+    if (selectedPreset === 'social_shortform') {
+      if (!this.env.GITHUB_TOKEN) {
+        return this.editMessage(
+          chatId,
+          messageId,
+          '❌ The editor connection is not configured yet. Please contact the bot administrator.',
+          { parse_mode: 'HTML' },
+        );
       }
-      return this.editMessage(chatId, messageId,
-        `✅ <b>AI editing started</b>\n\nClip: <code>${clipKey.split('/').pop()}</code>\nEdit: <b>${treatmentLabel}</b>\n\nThe edited video will be delivered right here in Telegram. You do not need to open GitHub. The original remains untouched.`,
-        { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() });
-    } catch (error) {
-      console.error('Editor workflow dispatch failed:', error);
-      return this.editMessage(chatId, messageId,
-        `❌ <b>Could not start the editor</b>\n\n${error instanceof Error ? error.message : 'Unknown error'}\n\nPlease try again later or contact the bot administrator.`,
-        { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() });
+      await this.db.createEditorSession({
+        telegram_user_id: userId,
+        telegram_chat_id: chatId,
+        prompt_message_id: messageId,
+        clip_key: clipKey,
+        visual_treatment: selectedTreatment,
+        edit_preset: selectedPreset,
+      });
+      return this.editMessage(
+        chatId,
+        messageId,
+        `📝 <b>Send this campaign's brief</b>\\n\\nThe AI will use it to choose a relevant passage and reject unrelated content. Send one message containing:\\n\\n<b>Campaign:</b> name\\n<b>Goal:</b> what the campaign wants to achieve\\n<b>Audience:</b> who the video should reach\\n<b>Must communicate:</b> key messages or themes\\n<b>Exclude:</b> off-topic subjects\\n<b>CTA:</b> what viewers should think or do\\n\\nYou can use a different brief for every campaign. Send 30–4,000 characters. Type /cancel to stop.`,
+        {
+          parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: [[{ text: '✖️ Cancel', callback_data: 'edit_campaign_cancel' }]] },
+        },
+      );
     }
+
+    return this.startEditorWorkflow(
+      chatId,
+      messageId,
+      clipKey,
+      selectedTreatment,
+      selectedPreset,
+    );
   }
 
   private async showBrollLibrary(chatId: number, userId: number): Promise<ApiResponse> {
