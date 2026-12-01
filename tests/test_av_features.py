@@ -211,6 +211,8 @@ def test_candidate_contact_sheets_sample_three_frames(tmp_path):
     assert len(sheets) == 1
     assert sheets[0]
     encoded = base64.b64decode(sheets[0])
-    image = cv2.imdecode(np.frombuffer(encoded, dtype=np.uint8), cv2.IMREAD_COLOR)
+    image = av_features.cv2.imdecode(
+        np.frombuffer(encoded, dtype=np.uint8), av_features.cv2.IMREAD_COLOR
+    )
     assert image is not None
     assert image.shape[1] >= image.shape[0] * 3
