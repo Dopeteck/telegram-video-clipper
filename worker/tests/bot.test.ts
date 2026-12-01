@@ -43,6 +43,9 @@ vi.mock('../src/db', () => ({
     getJob: vi.fn().mockResolvedValue(null),
     updateJob: vi.fn().mockResolvedValue(null),
     getUserJobs: vi.fn().mockResolvedValue([]),
+    createEditorSession: vi.fn().mockImplementation(async (session) => ({ ...session, created_at: Date.now() })),
+    getEditorSession: vi.fn().mockResolvedValue(null),
+    deleteEditorSession: vi.fn().mockResolvedValue(undefined),
   })),
 }));
 
@@ -111,6 +114,8 @@ describe('TelegramBot', () => {
   let bot: TelegramBot;
   const mockEnv = {
     TELEGRAM_BOT_TOKEN: 'test_token',
+    GITHUB_TOKEN: 'test_github_token',
+    EDITOR_GITHUB_REPO: 'Dopeteck/telegram-video-editor',
     BROLL_ALLOWED_TELEGRAM_USER_IDS: '',
     TELEGRAM_WEBHOOK_SECRET: 'test_secret',
     APP_ORIGIN: 'https://test.example.com',
@@ -210,6 +215,141 @@ describe('TelegramBot', () => {
       expect(payload.text).not.toContain('\\n');
       const keyboardLabels = payload.reply_markup.keyboard.flat().map((button: { text: string }) => button.text);
       expect(keyboardLabels).toContain('✂️ Edit a Clipped Video');
+    });
+
+    it('asks for a campaign brief after the user selects a social cut and visual look', async () => {
+      const jobId = 'job_0123456789abcdef0123456789abcdef_123456';
+      const clipKey = `jobs/${jobId}/clip.mp4`;
+      (bot as any).db.getJob.mockResolvedValueOnce({
+        id: jobId,
+        telegram_user_id: 123,
+        status: 'completed',
+        clips_json: JSON.stringify([clipKey]),
+      });
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ ok: true, result: {} }),
+      });
+
+      const query: TelegramCallbackQuery = {
+        id: 'campaign-query',
+        from: { id: 123, is_bot: false, first_name: 'Test' },
+        message: {
+          message_id: 77,
+          date: Math.floor(Date.now() / 1000),
+          chat: { id: 123, type: 'private' },
+        },
+        chat_instance: 'chat123',
+        data: `es_${jobId}_0_fp`,
+      };
+
+      await bot.handleWebhook({ update_id: 77, callback_query: query });
+
+      expect((bot as any).db.createEditorSession).toHaveBeenCalledWith({
+        telegram_user_id: 123,
+        telegram_chat_id: 123,
+        prompt_message_id: 77,
+        clip_key: clipKey,
+        visual_treatment: 'podcast_monochrome',
+        edit_preset: 'social_shortform',
+      });
+      const promptRequest = mockFetch.mock.calls.find(([url]) => String(url).endsWith('/editMessageText'));
+      expect(promptRequest).toBeTruthy();
+      const prompt = JSON.parse(promptRequest![1].body as string);
+      expect(prompt.text).toContain('Send this campaign');
+      expect(prompt.text).toContain('Must communicate');
+      expect(prompt.reply_markup.inline_keyboard[0][0].callback_data).toBe('edit_campaign_cancel');
+      expect(mockFetch).not.toHaveBeenCalledWith(
+        expect.stringContaining('/actions/workflows/edit-clip.yml/dispatches'),
+        expect.anything(),
+      );
+    });
+
+    it('passes the Telegram campaign brief to the editor workflow dispatch', async () => {
+      const campaignBrief = [
+        'Campaign: Youth Digital Wellbeing',
+        'Goal: explain how engagement design harms young people.',
+        'Audience: teenagers, parents and educators.',
+        'Must communicate: addictive design and effects on young people.',
+        'Exclude: unrelated company acquisitions and stock prices.',
+        'CTA: encourage healthier platform design.',
+      ].join('\\n');
+      (bot as any).db.getEditorSession.mockResolvedValueOnce({
+        telegram_user_id: 123,
+        telegram_chat_id: 123,
+        prompt_message_id: 77,
+        clip_key: 'jobs/job_123/clip.mp4',
+        visual_treatment: 'podcast_monochrome',
+        edit_preset: 'social_shortform',
+        created_at: Date.now(),
+      });
+      mockFetch.mockImplementation(async (url: string) => {
+        if (url.includes('/actions/workflows/edit-clip.yml/dispatches')) {
+          return { ok: true, status: 204, text: () => Promise.resolve('') };
+        }
+        return { ok: true, status: 200, json: () => Promise.resolve({ ok: true, result: {} }) };
+      });
+
+      const message: TelegramMessage = {
+        message_id: 78,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: 123, type: 'private' },
+        from: { id: 123, is_bot: false, first_name: 'Test' },
+        text: campaignBrief,
+      };
+
+      await bot.handleWebhook({ update_id: 78, message });
+
+      const dispatchRequest = mockFetch.mock.calls.find(([url]) =>
+        String(url).includes('/actions/workflows/edit-clip.yml/dispatches')
+      );
+      expect(dispatchRequest).toBeTruthy();
+      const dispatch = JSON.parse(dispatchRequest![1].body as string);
+      expect(dispatch.ref).toBe('main');
+      expect(dispatch.inputs).toMatchObject({
+        clip_key: 'jobs/job_123/clip.mp4',
+        visual_treatment: 'podcast_monochrome',
+        edit_preset: 'social_shortform',
+        caption_mode: 'force',
+        campaign_brief: campaignBrief,
+      });
+      expect((bot as any).db.deleteEditorSession).toHaveBeenCalledWith(123);
+    });
+
+    it('keeps the campaign prompt active when the brief is too short', async () => {
+      (bot as any).db.getEditorSession.mockResolvedValueOnce({
+        telegram_user_id: 123,
+        telegram_chat_id: 123,
+        prompt_message_id: 77,
+        clip_key: 'jobs/job_123/clip.mp4',
+        visual_treatment: 'auto',
+        edit_preset: 'social_shortform',
+        created_at: Date.now(),
+      });
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ ok: true, result: {} }),
+      });
+      const message: TelegramMessage = {
+        message_id: 79,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: 123, type: 'private' },
+        from: { id: 123, is_bot: false, first_name: 'Test' },
+        text: 'Youth campaign',
+      };
+
+      await bot.handleWebhook({ update_id: 79, message });
+
+      expect((bot as any).db.deleteEditorSession).not.toHaveBeenCalled();
+      expect(mockFetch).not.toHaveBeenCalledWith(
+        expect.stringContaining('/actions/workflows/edit-clip.yml/dispatches'),
+        expect.anything(),
+      );
+      const promptRequest = mockFetch.mock.calls.find(([url]) => String(url).endsWith('/editMessageText'));
+      const prompt = JSON.parse(promptRequest![1].body as string);
+      expect(prompt.text).toContain('campaign brief is too short');
     });
 
     it('keeps /broll locked until the Telegram user is allowlisted', async () => {
