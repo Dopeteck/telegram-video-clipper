@@ -1190,7 +1190,7 @@ def _build_ai_discovery_candidates(sentences, min_len, max_len, pool_size, av_fe
     return candidates
 
 def ollama_select(data, model, host, min_score, max_clips, min_len, max_len,
-                  timeout=1800, av_features=None):
+                  timeout=1800, av_features=None, video_path=None):
     """Review a broader, timeline-balanced, audiovisual-supported highlight pool.
 
     Candidate windows are generated deterministically. A stronger local model
@@ -1269,6 +1269,27 @@ def ollama_select(data, model, host, min_score, max_clips, min_len, max_len,
             # candidates remain in the queue and are eligible for the next pass.
             while True:
                 review_rows = []
+                review_images = []
+                image_candidate_ids = []
+                if video_path:
+                    try:
+                        from av_features import extract_candidate_contact_sheets
+                        candidate_sheets = extract_candidate_contact_sheets(video_path, batch)
+                        for index, sheet in enumerate(candidate_sheets, 1):
+                            if sheet:
+                                review_images.append(sheet)
+                                image_candidate_ids.append(f"C{index}")
+                        if review_images:
+                            print(
+                                f"  Attaching visual contact sheets for "
+                                f"{', '.join(image_candidate_ids)}.",
+                                flush=True,
+                            )
+                    except Exception as error:  # noqa: BLE001
+                        print(
+                            f"  Candidate frame sampling unavailable; using transcript/AV metrics only: {error}",
+                            flush=True,
+                        )
                 for index, candidate in enumerate(batch, 1):
                     candidate_id = f"C{index}"
                     excerpt = _candidate_transcript(sentences, candidate)
@@ -1288,6 +1309,15 @@ def ollama_select(data, model, host, min_score, max_clips, min_len, max_len,
                         f"TRANSCRIPT: {excerpt}"
                     )
 
+                visual_note = (
+                    "Visual contact sheets are attached in this exact candidate order: "
+                    + ", ".join(image_candidate_ids)
+                    + ". Each image is a three-frame strip labelled START, MIDDLE and END. "
+                    "Use these sampled frames to judge whether the visuals support the spoken moment; "
+                    "do not infer facts that are not visible.\n\n"
+                    if review_images else
+                    "No sampled frame images are available; use transcript and measured audio/scene signals.\n\n"
+                )
                 review_prompt = (
                     f"Full source duration: {float(data.get('duration') or 0):.1f} seconds.\n"
                     f"Required clip duration: {min_len}-{max_len} seconds.\n"
@@ -1297,7 +1327,7 @@ def ollama_select(data, model, host, min_score, max_clips, min_len, max_len,
                     "complete text inside its fixed candidate boundaries. Judge setup, "
                     "development and payoff; do not reward a dramatic opening if the rest "
                     "does not deliver.\n\n"
-                    + "\n\n".join(review_rows)
+                    + visual_note + "\n\n".join(review_rows)
                 )
                 print(
                     f"AI editorial comparison: reviewing {len(batch)} "
@@ -1306,10 +1336,13 @@ def ollama_select(data, model, host, min_score, max_clips, min_len, max_len,
                     flush=True,
                 )
                 try:
+                    user_message = {"role": "user", "content": review_prompt}
+                    if review_images:
+                        user_message["images"] = review_images
                     review = call([
                         {"role": "system", "content": AI_REVIEW_SYSTEM.format(
                             min_score=min_score, max_clips=max_clips)},
-                        {"role": "user", "content": review_prompt},
+                        user_message,
                     ], num_predict=max(384, min(640, len(batch) * 160)))
                     break
                 except OllamaHTTPError as error:
@@ -1515,7 +1548,7 @@ def run(workdir, llm=None, host=OLLAMA_HOST, min_score=None, max_clips=10,
         ms = min_score if min_score is not None else 8.0
         segments = ollama_select(
             data, llm, host, ms, max_clips, min_len, max_len,
-            av_features=av_features,
+            av_features=av_features, video_path=video_path,
         )
         if segments is not None:
             mode = "ollama"
