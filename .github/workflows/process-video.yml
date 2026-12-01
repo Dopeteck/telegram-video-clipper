@@ -349,7 +349,7 @@ jobs:
       - name: Install and start free local AI selector
         shell: bash
         env:
-          AI_MODEL: qwen3:4b-instruct-2507-q4_K_M
+          AI_MODEL: qwen3.5:9b
         run: |
           set -euo pipefail
           echo "Installing Ollama on the GitHub-hosted runner (not on the user's laptop)..."
@@ -559,7 +559,7 @@ jobs:
           STYLE: ${{ steps.prefs.outputs.style }}
           ENABLE_TIGHTEN: ${{ steps.prefs.outputs.enable_tighten }}
           ENABLE_LOUDNORM: ${{ steps.prefs.outputs.enable_loudnorm }}
-          AI_MODEL: qwen3:4b-instruct-2507-q4_K_M
+          AI_MODEL: qwen3.5:9b
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -582,7 +582,7 @@ jobs:
               'language': None,
               'min_len': 60,
               'max_len': 180,
-              'max_clips': 3,
+              'max_clips': 4,
               'min_score': 5.5,
               'llm': os.environ['AI_MODEL'],
               'strict_llm': True,
@@ -618,7 +618,7 @@ jobs:
           ENABLE_TIGHTEN: ${{ steps.prefs.outputs.enable_tighten }}
           ENABLE_LOUDNORM: ${{ steps.prefs.outputs.enable_loudnorm }}
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
-          AI_MODEL: qwen3:4b-instruct-2507-q4_K_M
+          AI_MODEL: qwen3.5:9b
         run: |
           python - <<'PY'
           import os
@@ -647,7 +647,7 @@ jobs:
               '--out', out_dir,
               '--action', 'all',
               '--no-preflight',
-              '--max-clips', '3',
+              '--max-clips', '4',
               '--min-score', '5.5',
               '--min-len', '60',
               '--max-len', '180',
