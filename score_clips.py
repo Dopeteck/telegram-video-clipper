@@ -1146,7 +1146,7 @@ def _build_ai_discovery_candidates(sentences, min_len, max_len, pool_size, av_fe
         for end_index in range(start_index, len(sentences)):
             current = sentences[end_index]
             if end_index > start_index and _is_natural_break(
-                    sentences[end_index - 1], current):
+                    sentences[end_index - 1], current, av_features):
                 break
 
             end_time = float(current["end"])
