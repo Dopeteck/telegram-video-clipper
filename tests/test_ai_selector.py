@@ -96,6 +96,11 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
     ]
     words = [word for group in groups for word in group["words"]]
     calls = []
+    import av_features
+    monkeypatch.setattr(
+        av_features, "extract_candidate_contact_sheets",
+        lambda video_path, candidates: [f"sheet-{index}" for index, _ in enumerate(candidates, 1)],
+    )
 
     def fake_urlopen(request, timeout):
         payload = json.loads(request.data.decode("utf-8"))
@@ -107,6 +112,10 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
         prompt = payload["messages"][1]["content"]
         assert "AUDIO ENERGY=0.72/1" in prompt
         assert "SCENE CHANGES=5" in prompt
+        assert payload["messages"][1]["images"] == [
+            "sheet-1", "sheet-2", "sheet-3", "sheet-4"
+        ]
+        assert "START, MIDDLE and END" in prompt
         assert "C1 | 0.0-79.0s" in prompt
         assert "The founder explains the difficult decision." in prompt
         return _fake_response({
@@ -136,6 +145,7 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
             "audio": [(float(index), 0.72) for index in range(80)],
             "scene_changes": [10.0, 22.0, 35.0, 48.0, 62.0],
         },
+        video_path="fixture.mp4",
     )
 
     assert len(calls) == 1
