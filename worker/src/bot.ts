@@ -975,6 +975,7 @@ export class TelegramBot {
       { command: 'settings', description: 'Configure processing preferences' },
       { command: 'uploads', description: 'View your upload history' },
       { command: 'edit', description: 'Edit one of your finished clips' },
+      { command: 'cancel', description: 'Cancel a pending campaign edit' },
       { command: 'broll', description: 'Upload footage to the B-roll library' },
       { command: 'whoami', description: 'Show your Telegram user ID' },
     ];
