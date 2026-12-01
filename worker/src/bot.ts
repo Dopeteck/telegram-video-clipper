@@ -603,7 +603,7 @@ export class TelegramBot {
     await this.editMessage(
       chatId,
       messageId,
-      `⏳ <b>Starting the AI editor...</b>\\n\\nEdit: <b>${treatmentLabel}</b>\\nYour original clip will remain unchanged.`,
+      `⏳ <b>Starting the AI editor...</b>\n\nEdit: <b>${treatmentLabel}</b>\nYour original clip will remain unchanged.`,
       { parse_mode: 'HTML' },
     );
 
@@ -642,7 +642,7 @@ export class TelegramBot {
       return this.editMessage(
         chatId,
         messageId,
-        `✅ <b>AI editing started</b>\\n\\nClip: <code>${clipKey.split('/').pop()}</code>\\nEdit: <b>${treatmentLabel}</b>${editPreset === 'social_shortform' ? '\\nCampaign brief received and attached.' : ''}\\n\\nThe edited video will be delivered right here in Telegram. You do not need to open GitHub. The original remains untouched.`,
+        `✅ <b>AI editing started</b>\n\nClip: <code>${clipKey.split('/').pop()}</code>\nEdit: <b>${treatmentLabel}</b>${editPreset === 'social_shortform' ? '\nCampaign brief received and attached.' : ''}\n\nThe edited video will be delivered right here in Telegram. You do not need to open GitHub. The original remains untouched.`,
         { parse_mode: 'HTML', reply_markup: this.getMainKeyboard() },
       );
     } catch (error) {
@@ -650,7 +650,7 @@ export class TelegramBot {
       return this.editMessage(
         chatId,
         messageId,
-        `❌ <b>Could not start the editor</b>\\n\\n${error instanceof Error ? error.message : 'Unknown error'}\\n\\nPlease try sending the campaign brief again or contact the bot administrator.`,
+        `❌ <b>Could not start the editor</b>\n\n${error instanceof Error ? error.message : 'Unknown error'}\n\nPlease try sending the campaign brief again or contact the bot administrator.`,
         { parse_mode: 'HTML' },
       );
     }
@@ -670,7 +670,7 @@ export class TelegramBot {
       return this.editMessage(
         session.telegram_chat_id,
         session.prompt_message_id,
-        '⚠️ <b>The campaign brief is too short.</b>\\n\\nPlease include the campaign goal, audience, key messages, exclusions, and call to action. Send at least 30 characters, or use /cancel.',
+        '⚠️ <b>The campaign brief is too short.</b>\n\nPlease include the campaign goal, audience, key messages, exclusions, and call to action. Send at least 30 characters, or use /cancel.',
         { parse_mode: 'HTML' },
       );
     }
@@ -678,7 +678,7 @@ export class TelegramBot {
       return this.editMessage(
         session.telegram_chat_id,
         session.prompt_message_id,
-        '⚠️ <b>The campaign brief is too long.</b>\\n\\nTelegram campaign briefs are limited to 4,000 characters. Please shorten it and send again, or use /cancel.',
+        '⚠️ <b>The campaign brief is too long.</b>\n\nTelegram campaign briefs are limited to 4,000 characters. Please shorten it and send again, or use /cancel.',
         { parse_mode: 'HTML' },
       );
     }
@@ -731,7 +731,7 @@ export class TelegramBot {
     if (actionType === 'clip') {
       const filename = clipKey.split('/').pop() || 'finished clip';
       return this.editMessage(chatId, messageId,
-        `<b>Choose the edit goal</b>\n\nClip: <code>${filename}</code>\\n\\nFirst choose what the edit should do. You will choose the visual look on the next screen, so you can combine both options.`,
+        `<b>Choose the edit goal</b>\n\nClip: <code>${filename}</code>\n\nFirst choose what the edit should do. You will choose the visual look on the next screen, so you can combine both options.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
           [{ text: '🎬 Full clip edit', callback_data: `em_${job.id}_${clipIndex}_s` }],
           [{ text: '⚡ Tight social cut · 35–60s', callback_data: `em_${job.id}_${clipIndex}_f` }],
@@ -745,7 +745,7 @@ export class TelegramBot {
         : 'Full clip edit';
       const presetCode = editPreset === 'social_shortform' ? 'f' : 's';
       return this.editMessage(chatId, messageId,
-        `<b>Choose a visual look</b>\n\nEdit goal: <b>${presetLabel}</b>\\n\\nThis look will be combined with your selected edit goal.`,
+        `<b>Choose a visual look</b>\n\nEdit goal: <b>${presetLabel}</b>\n\nThis look will be combined with your selected edit goal.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
           [
             { text: '🤖 Auto look', callback_data: `es_${job.id}_${clipIndex}_${presetCode}a` },
@@ -791,7 +791,7 @@ export class TelegramBot {
       return this.editMessage(
         chatId,
         messageId,
-        `📝 <b>Send this campaign's brief</b>\\n\\nThe AI will use it to choose a relevant passage and reject unrelated content. Send one message containing:\\n\\n<b>Campaign:</b> name\\n<b>Goal:</b> what the campaign wants to achieve\\n<b>Audience:</b> who the video should reach\\n<b>Must communicate:</b> key messages or themes\\n<b>Exclude:</b> off-topic subjects\\n<b>CTA:</b> what viewers should think or do\\n\\nYou can use a different brief for every campaign. Send 30–4,000 characters. Type /cancel to stop.`,
+        `📝 <b>Send this campaign's brief</b>\n\nThe AI will use it to choose a relevant passage and reject unrelated content. Send one message containing:\n\n<b>Campaign:</b> name\n<b>Goal:</b> what the campaign wants to achieve\n<b>Audience:</b> who the video should reach\n<b>Must communicate:</b> key messages or themes\n<b>Exclude:</b> off-topic subjects\n<b>CTA:</b> what viewers should think or do\n\nYou can use a different brief for every campaign. Send 30–4,000 characters. Type /cancel to stop.`,
         {
           parse_mode: 'HTML',
           reply_markup: { inline_keyboard: [[{ text: '✖️ Cancel', callback_data: 'edit_campaign_cancel' }]] },
