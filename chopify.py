@@ -94,7 +94,7 @@ def main():
                     help="remove filler words (um, uh...) and long silences")
     ap.add_argument("--loudnorm", action="store_true",
                     help="normalize audio to -14 LUFS (platform standard)")
-    ap.add_argument("--llm", nargs="?", const="qwen2.5:7b", default=None,
+    ap.add_argument("--llm", nargs="?", const="qwen3.5:4b", default=None,
                     metavar="MODEL",
                     help="pick clips with a local Ollama model")
     ap.add_argument("--strict-llm", action="store_true",
