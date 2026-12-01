@@ -96,20 +96,34 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
     ]
     words = [word for group in groups for word in group["words"]]
     calls = []
+    import av_features
+    monkeypatch.setattr(
+        av_features, "extract_candidate_contact_sheets",
+        lambda video_path, candidates: [f"sheet-{index}" for index, _ in enumerate(candidates, 1)],
+    )
 
     def fake_urlopen(request, timeout):
         payload = json.loads(request.data.decode("utf-8"))
         calls.append(payload)
-        assert payload["model"] == "qwen3:4b-instruct-2507-q4_K_M"
+        assert payload["model"] == "qwen3.5:9b"
         assert payload["options"]["num_ctx"] == 8192
-        assert "final editorial selection" in payload["messages"][0]["content"]
+        assert "senior short-form video editor" in payload["messages"][0]["content"]
+        assert "Hook, Flow, Value and Payoff" in payload["messages"][0]["content"]
         prompt = payload["messages"][1]["content"]
+        assert "AUDIO ENERGY=0.72/1" in prompt
+        assert "SCENE CHANGES=5" in prompt
+        assert payload["messages"][1]["images"] == ["sheet-1"]
+        assert "START, MIDDLE and END" in prompt
         assert "C1 | 0.0-79.0s" in prompt
         assert "The founder explains the difficult decision." in prompt
         return _fake_response({
             "evaluated": [{
                 "id": "C1",
                 "overall": 8.7,
+                "hook_score": 9.0,
+                "flow_score": 8.0,
+                "value_score": 8.4,
+                "payoff_score": 8.5,
                 "selected": True,
                 "hook": "The decision that changed everything",
                 "reason": "A complete cause, consequence and payoff.",
@@ -119,12 +133,17 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
     monkeypatch.setattr(score_clips.urllib.request, "urlopen", fake_urlopen)
     selected = score_clips.ollama_select(
         {"words": words, "segments": [], "duration": 80},
-        "qwen3:4b-instruct-2507-q4_K_M",
+        "qwen3.5:9b",
         "http://127.0.0.1:11434",
         min_score=5.5,
         max_clips=3,
         min_len=60,
         max_len=180,
+        av_features={
+            "audio": [(float(index), 0.72) for index in range(80)],
+            "scene_changes": [10.0, 22.0, 35.0, 48.0, 62.0],
+        },
+        video_path="fixture.mp4",
     )
 
     assert len(calls) == 1
@@ -134,6 +153,8 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
     assert 60 <= selected[0]["end"] - selected[0]["start"] <= 180
     assert selected[0]["hook"]
     assert selected[0]["signals"]["ai_score"] == 8.7
+    assert selected[0]["signals"]["hook_score"] == 9.0
+    assert selected[0]["signals"]["flow_score"] == 8.0
     assert selected[0]["selection_reasons"]
 
 
@@ -173,6 +194,30 @@ def test_ai_discovery_finds_time_balanced_windows_in_a_long_varied_transcript():
             or candidate["start"] >= other["end"] + 10
             for other in review_pool[index + 1:]
         )
+
+
+def test_ai_discovery_uses_active_audio_to_bridge_a_performance_pause():
+    groups = [
+        _group(f"The performance continues through section {index}.", index * 19, index * 19 + 9)
+        for index in range(6)
+    ]
+    active_audio = {
+        "audio": [(float(t), 0.9) for t in range(0, 110)],
+        "scene_changes": [],
+    }
+
+    transcript_only = score_clips._build_ai_discovery_candidates(
+        groups, min_len=60, max_len=180, pool_size=1
+    )
+    audiovisual = score_clips._build_ai_discovery_candidates(
+        groups, min_len=60, max_len=180, pool_size=1,
+        av_features=active_audio,
+    )
+
+    assert transcript_only == []
+    assert audiovisual
+    assert audiovisual[0]["start"] == 0.0
+    assert audiovisual[0]["end"] >= 60.0
 
 
 def test_ai_discovery_does_not_join_windows_across_a_long_pause():
@@ -263,7 +308,7 @@ def test_context_limit_retries_with_fewer_whole_candidates(monkeypatch):
     monkeypatch.setattr(score_clips.urllib.request, "urlopen", fake_urlopen)
     selected = score_clips.ollama_select(
         {"words": words, "segments": [], "duration": 810},
-        "qwen3:4b-instruct-2507-q4_K_M",
+        "qwen3.5:9b",
         "http://127.0.0.1:11434",
         min_score=5.5,
         max_clips=3,
@@ -271,8 +316,8 @@ def test_context_limit_retries_with_fewer_whole_candidates(monkeypatch):
         max_len=180,
     )
 
-    assert request_sizes == [4, 2, 4, 2]
-    assert len(selected) == 2
+    assert request_sizes == [4, 2, 4, 2, 4, 2]
+    assert len(selected) == 3
     assert all(item["signals"]["ai_score"] == 8.5 for item in selected)
 
 
@@ -340,7 +385,7 @@ def test_ai_selector_reviews_a_second_timeline_batch_after_zero_selections(monke
     monkeypatch.setattr(score_clips.urllib.request, "urlopen", fake_urlopen)
     selected = score_clips.ollama_select(
         {"words": words, "segments": [], "duration": 810},
-        "qwen3:4b-instruct-2507-q4_K_M",
+        "qwen3.5:9b",
         "http://127.0.0.1:11434",
         min_score=5.5,
         max_clips=3,
@@ -356,6 +401,65 @@ def test_ai_selector_reviews_a_second_timeline_batch_after_zero_selections(monke
     assert "REJECTED BY AI" in output
     assert "model=8.6" in output
     assert "2 request(s)" in output
+
+
+def test_ai_selector_reviews_sixteen_timeline_windows_and_can_return_four(monkeypatch, capsys):
+    groups = [
+        _group(f"Source chapter {index} tells a complete story with a useful lesson.", index * 10, index * 10 + 9)
+        for index in range(161)
+    ]
+    words = [word for group in groups for word in group["words"]]
+    candidates = [
+        _candidate(index * 100, index * 100 + 65, score=6.3 + index / 100)
+        for index in range(16)
+    ]
+    monkeypatch.setattr(
+        score_clips, "_build_ai_discovery_candidates",
+        lambda *args, **kwargs: candidates,
+    )
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        payload = json.loads(request.data.decode("utf-8"))
+        prompt = payload["messages"][1]["content"]
+        candidate_count = len(re.findall(r"(?m)^C\d+ \|", prompt))
+        calls.append(candidate_count)
+        selected = [{
+            "id": "C1",
+            "overall": 8.2,
+            "hook_score": 8.5,
+            "flow_score": 8.0,
+            "value_score": 8.4,
+            "payoff_score": 8.1,
+            "selected": True,
+            "hook": f"Distinct highlight {len(calls)}",
+            "reason": "A complete standalone moment with a clear payoff.",
+        }]
+        selected.extend({
+            "id": f"C{index}",
+            "overall": 4.0,
+            "selected": False,
+            "hook": "A weaker moment",
+            "reason": "It lacks a sufficiently strong standalone payoff.",
+        } for index in range(2, candidate_count + 1))
+        return _fake_response({"evaluated": selected})
+
+    monkeypatch.setattr(score_clips.urllib.request, "urlopen", fake_urlopen)
+    selected = score_clips.ollama_select(
+        {"words": words, "segments": [], "duration": 1610},
+        "qwen3.5:9b",
+        "http://127.0.0.1:11434",
+        min_score=5.5,
+        max_clips=4,
+        min_len=60,
+        max_len=180,
+    )
+
+    output = capsys.readouterr().out
+    assert calls == [4, 4, 4, 4]
+    assert len(selected) == 4
+    assert "16 reviewed candidate(s)" in output
+    assert "4 request(s)" in output
 
 
 def test_ollama_http_400_reports_the_response_body_and_returns_none(monkeypatch, capsys):
@@ -378,7 +482,7 @@ def test_ollama_http_400_reports_the_response_body_and_returns_none(monkeypatch,
     monkeypatch.setattr(score_clips.urllib.request, "urlopen", fake_urlopen)
     assert score_clips.ollama_select(
         {"words": words, "segments": [], "duration": 81},
-        "qwen3:4b-instruct-2507-q4_K_M",
+        "qwen3.5:9b",
         "http://127.0.0.1:11434",
         min_score=5.5,
         max_clips=3,
@@ -411,7 +515,7 @@ def test_strict_llm_mode_does_not_silently_fall_back_to_heuristics(tmp_path, mon
     with pytest.raises(SystemExit, match="Required AI clip selector"):
         score_clips.run(
             tmp_path,
-            llm="qwen3:4b-instruct-2507-q4_K_M",
+            llm="qwen3.5:9b",
             max_clips=3,
             min_len=5,
             max_len=40,

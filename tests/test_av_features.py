@@ -180,3 +180,39 @@ def test_audio_visual_activity_only_adds_to_transcript_baseline():
     active_segment = score_clips._make_segment(sentences, 0, 0, active)
     assert active_segment["overall"] >= quiet_segment["overall"]
     assert quiet_segment["overall"] >= quiet_segment["signals"]["transcript"]
+
+
+
+def test_candidate_contact_sheets_sample_three_frames(tmp_path):
+    import base64
+    import shutil
+    import subprocess
+
+    import numpy as np
+    import pytest
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("FFmpeg is not installed")
+    video = tmp_path / "sample.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=5",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    sheets = av_features.extract_candidate_contact_sheets(
+        video, [{"start": 0.0, "end": 5.0}]
+    )
+
+    assert len(sheets) == 1
+    assert sheets[0]
+    encoded = base64.b64decode(sheets[0])
+    image = av_features.cv2.imdecode(
+        np.frombuffer(encoded, dtype=np.uint8), av_features.cv2.IMREAD_COLOR
+    )
+    assert image is not None
+    assert image.shape[1] >= image.shape[0] * 3

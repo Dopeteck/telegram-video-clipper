@@ -61,12 +61,12 @@ def test_process_video_uses_worker_download_url():
     assert "Download video from R2" not in step_names
 
 
-def test_process_video_requests_multiple_quality_clips_and_cjk_fonts():
+def test_process_video_requests_four_quality_clips_and_cjk_fonts():
     steps = _steps()
     install = next(s for s in steps if s["name"] == "Install system dependencies")
     assert "fonts-noto-cjk" in install["run"]
     run = next(s["run"] for s in steps if s["name"] == "Run Chopify processing")
-    assert "'--max-clips', '3'" in run
+    assert "'--max-clips', '4'" in run
     assert "'--min-score', '5.5'" in run
     assert "'--min-len', '60'" in run
     assert "'--max-len', '180'" in run
@@ -324,7 +324,7 @@ def test_process_video_runs_a_free_local_ai_model_on_the_github_hosted_runner():
     assert process["runs-on"] == "ubuntu-latest"
     assert process["timeout-minutes"] >= 90
     assert ai_index < chopify_index
-    assert ai_step["env"]["AI_MODEL"] == "qwen3:4b-instruct-2507-q4_K_M"
+    assert ai_step["env"]["AI_MODEL"] == "qwen3.5:9b"
     assert "ollama pull" in ai_step["run"]
     assert "ollama serve" in ai_step["run"]
     assert chopify_step["env"]["AI_MODEL"] == ai_step["env"]["AI_MODEL"]

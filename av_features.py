@@ -4,6 +4,7 @@ This is a ranking aid, not a music/ emotion classifier. Audio loudness and
 shot-change density can surface energetic passages that transcript-only
 scoring misses; they cannot determine artistic quality by themselves.
 """
+import base64
 import math
 import shutil
 import subprocess
@@ -110,3 +111,55 @@ def score_interval(features, start, end):
     # A modest number of cuts is evidence of visual activity; cap to avoid rewarding chaos.
     scene_score = min(1.0, (len(cuts) / duration) / 0.35)
     return round(audio_score, 3), round(scene_score, 3), len(cuts)
+
+
+
+def extract_candidate_contact_sheets(video_path, candidates, *, frame_width=320, frame_height=180):
+    """Return one base64 START/MIDDLE/END contact sheet per candidate, or None.
+
+    Three low-resolution stills provide visual context to a vision-capable
+    selector; they do not replace transcript-grounded editorial decisions.
+    """
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        cap.release()
+        return [None for _ in candidates]
+
+    sheets = []
+    labels = ("START", "MIDDLE", "END")
+    try:
+        for candidate in candidates:
+            start = max(0.0, float(candidate.get("start", 0.0)))
+            end = max(start, float(candidate.get("end", start)))
+            duration = end - start
+            panels = []
+            for label, ratio in zip(labels, (0.12, 0.50, 0.88)):
+                timestamp = start + duration * ratio
+                cap.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000.0)
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    continue
+                panel = cv2.resize(
+                    frame, (frame_width, frame_height),
+                    interpolation=cv2.INTER_AREA,
+                )
+                cv2.rectangle(panel, (0, 0), (frame_width, 25), (0, 0, 0), -1)
+                cv2.putText(
+                    panel, f"{label}  {timestamp:.1f}s", (7, 18),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1, cv2.LINE_AA,
+                )
+                panels.append(panel)
+
+            if len(panels) < 2:
+                sheets.append(None)
+                continue
+            contact = cv2.hconcat(panels)
+            ok, encoded = cv2.imencode(
+                ".jpg", contact, [cv2.IMWRITE_JPEG_QUALITY, 68]
+            )
+            sheets.append(
+                base64.b64encode(encoded.tobytes()).decode("ascii") if ok else None
+            )
+    finally:
+        cap.release()
+    return sheets
