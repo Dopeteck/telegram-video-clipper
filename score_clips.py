@@ -1197,7 +1197,6 @@ def ollama_select(data, model, host, min_score, max_clips, min_len, max_len,
     judges complete windows in small batches, while optional audio/scene signals
     provide supporting evidence. Context-limit retries keep whole candidates.
     """
-    """
     sentences = sentenceize(data["words"], segments=data.get("segments"))
     if not sentences:
         return None
