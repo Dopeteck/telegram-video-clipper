@@ -1,4 +1,4 @@
-import { Env, Upload, UploadPart, User, Job } from './types';
+import { Env, Upload, UploadPart, User, Job, EditorSession } from './types';
 import { generateId } from './utils';
 
 export class Database {
@@ -183,6 +183,45 @@ export class Database {
 
     await this.db.prepare(`UPDATE users SET ${fields.join(', ')} WHERE telegram_user_id = ?`).bind(...values).run();
     return this.getUser(telegramUserId);
+  }
+
+  async createEditorSession(session: Omit<EditorSession, 'created_at'>): Promise<EditorSession> {
+    const createdAt = Date.now();
+    await this.db.prepare(`
+      INSERT OR REPLACE INTO editor_sessions
+        (telegram_user_id, telegram_chat_id, prompt_message_id, clip_key, visual_treatment, edit_preset, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      session.telegram_user_id,
+      session.telegram_chat_id,
+      session.prompt_message_id,
+      session.clip_key,
+      session.visual_treatment,
+      session.edit_preset,
+      createdAt
+    ).run();
+
+    return { ...session, created_at: createdAt };
+  }
+
+  async getEditorSession(telegramUserId: number): Promise<EditorSession | null> {
+    const session = await this.db.prepare(
+      'SELECT * FROM editor_sessions WHERE telegram_user_id = ?'
+    ).bind(telegramUserId).first<EditorSession>();
+    if (!session) return null;
+
+    // Telegram follow-up messages are accepted for 30 minutes only.
+    if (Date.now() - session.created_at > 30 * 60 * 1000) {
+      await this.deleteEditorSession(telegramUserId);
+      return null;
+    }
+    return session;
+  }
+
+  async deleteEditorSession(telegramUserId: number): Promise<void> {
+    await this.db.prepare(
+      'DELETE FROM editor_sessions WHERE telegram_user_id = ?'
+    ).bind(telegramUserId).run();
   }
 
   async createJob(job: Omit<Job, 'id' | 'created_at' | 'updated_at'> & { id?: string }): Promise<Job> {
