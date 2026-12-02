@@ -328,6 +328,8 @@ def test_process_video_runs_a_free_local_ai_model_on_the_github_hosted_runner():
     assert "ollama pull" in ai_step["run"]
     assert "ollama serve" in ai_step["run"]
     assert '"num_predict": 640' in ai_step["run"]
+    assert '"think": False' in ai_step["run"]
     assert 'message.get("thinking")' in ai_step["run"]
+    assert '"format": "json"' not in ai_step["run"]
     assert chopify_step["env"]["AI_MODEL"] == ai_step["env"]["AI_MODEL"]
     assert "'--llm', ai_model, '--strict-llm'" in chopify_step["run"]
