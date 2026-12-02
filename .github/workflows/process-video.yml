@@ -377,8 +377,9 @@ jobs:
           ollama pull "$AI_MODEL"
           ollama show "$AI_MODEL" >/dev/null
 
-          # Make one small real inference now so model startup/availability
-          # failures are caught before the long transcription begins.
+          # Qwen3.5 can spend its first tokens in the separate thinking field.
+          # A 32-token cap can end before it emits message.content, so give the
+          # smoke test the same output budget used by the four-candidate selector.
           python - <<'PY'
           import json
           import os
@@ -388,7 +389,7 @@ jobs:
               "model": os.environ["AI_MODEL"],
               "stream": False,
               "format": "json",
-              "options": {"num_ctx": 8192, "num_predict": 32},
+              "options": {"num_ctx": 8192, "num_predict": 640},
               "messages": [{"role": "user", "content": 'Return exactly this JSON object and nothing else: {"ready":true}'}],
           }
           request = urllib.request.Request(
@@ -396,9 +397,23 @@ jobs:
               data=json.dumps(payload).encode("utf-8"),
               headers={"Content-Type": "application/json"},
           )
-          with urllib.request.urlopen(request, timeout=180) as response:
+          with urllib.request.urlopen(request, timeout=300) as response:
               result = json.loads(response.read().decode("utf-8"))
-          content = json.loads(result.get("message", {}).get("content", "{}"))
+          message = result.get("message") or {}
+          raw_content = (message.get("content") or "").strip()
+          if not raw_content:
+              thinking = (message.get("thinking") or "").strip()
+              raise SystemExit(
+                  "Ollama returned no final content during its smoke test "
+                  f"(thinking characters: {len(thinking)})."
+              )
+          try:
+              content = json.loads(raw_content)
+          except json.JSONDecodeError as error:
+              raise SystemExit(
+                  "Ollama returned non-JSON content during its smoke test: "
+                  + raw_content[:240]
+              ) from error
           if content.get("ready") is not True:
               raise SystemExit("Ollama returned an invalid response during its smoke test.")
           print(f"Local AI model is ready: {result.get('model', 'unknown model')}")
