@@ -106,6 +106,8 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
         payload = json.loads(request.data.decode("utf-8"))
         calls.append(payload)
         assert payload["model"] == "qwen3.5:9b"
+        assert payload["think"] is False
+        assert "format" not in payload
         assert payload["options"]["num_ctx"] == 8192
         assert "senior short-form video editor" in payload["messages"][0]["content"]
         assert "Hook, Flow, Value and Payoff" in payload["messages"][0]["content"]
