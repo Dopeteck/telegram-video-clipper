@@ -1231,7 +1231,11 @@ def ollama_select(data, model, host, min_score, max_clips, min_len, max_len,
         payload = {
             "model": model,
             "stream": False,
-            "format": "json",
+            # Qwen3.5 routes multimodal answers into message.thinking by default.
+            # Disable thinking at the top level of /api/chat so the final JSON
+            # lands in message.content. Do not combine think=false with Ollama's
+            # format=json mode; that combination is broken for Qwen3.5.
+            "think": False,
             "keep_alive": "10m",
             "options": {
                 "temperature": 0.15,
@@ -1254,7 +1258,16 @@ def ollama_select(data, model, host, min_score, max_clips, min_len, max_len,
             raise OllamaHTTPError(error.code, detail) from error
         if result.get("error"):
             raise RuntimeError(str(result["error"]))
-        return _parse_ollama_json(result.get("message", {}).get("content", ""))
+        message = result.get("message") or {}
+        raw_content = (message.get("content") or "").strip()
+        if not raw_content:
+            thinking = (message.get("thinking") or "").strip()
+            eval_count = result.get("eval_count", "unknown")
+            raise ValueError(
+                "Ollama returned empty final content "
+                f"(thinking characters: {len(thinking)}, generated tokens: {eval_count})."
+            )
+        return _parse_ollama_json(raw_content)
 
     selected_pool = []
     cursor = 0
