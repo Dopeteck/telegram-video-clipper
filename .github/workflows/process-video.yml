@@ -388,7 +388,10 @@ jobs:
           payload = {
               "model": os.environ["AI_MODEL"],
               "stream": False,
-              "format": "json",
+              # Use the top-level chat parameter. Qwen3.5 may route image answers
+              # into the thinking field when thinking is enabled; format=json
+              # also has a compatibility issue when think=false is used.
+              "think": False,
               "options": {"num_ctx": 8192, "num_predict": 640},
               "messages": [{"role": "user", "content": 'Return exactly this JSON object and nothing else: {"ready":true}'}],
           }
