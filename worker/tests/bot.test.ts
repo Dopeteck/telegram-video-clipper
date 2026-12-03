@@ -77,6 +77,8 @@ describe('parseEditStyleAction', () => {
     ['es_job_0123456789abcdef0123456789abcdef_123456_1_p', 'job_0123456789abcdef0123456789abcdef_123456', 1, 'podcast_monochrome', 'standard'],
     ['es_job_0123456789abcdef0123456789abcdef_123456_0_f', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'standard', 'social_shortform'],
     ['es_job_0123456789abcdef0123456789abcdef_123456_0_fp', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'podcast_monochrome', 'social_shortform'],
+    ['es_job_0123456789abcdef0123456789abcdef_123456_0_va', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'auto', 'viral_shortform'],
+    ['es_job_0123456789abcdef0123456789abcdef_123456_0_vs', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'standard', 'viral_shortform'],
     ['es_job_0123456789abcdef0123456789abcdef_123456_0_sa', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'auto', 'standard'],
   ])('parses Telegram editor callback %s', (callbackData, jobId, clipIndex, visualTreatment, editPreset) => {
     expect(parseEditStyleAction(callbackData)).toEqual({ jobId, clipIndex, visualTreatment, editPreset });
@@ -95,6 +97,7 @@ describe('parseEditStyleAction', () => {
 describe('parseEditPresetAction', () => {
   it.each([
     ['em_job_0123456789abcdef0123456789abcdef_123456_0_f', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'social_shortform'],
+    ['em_job_0123456789abcdef0123456789abcdef_123456_0_v', 'job_0123456789abcdef0123456789abcdef_123456', 0, 'viral_shortform'],
     ['em_job_0123456789abcdef0123456789abcdef_123456_2_s', 'job_0123456789abcdef0123456789abcdef_123456', 2, 'standard'],
   ])('parses edit-goal callback %s', (callbackData, jobId, clipIndex, editPreset) => {
     expect(parseEditPresetAction(callbackData)).toEqual({ jobId, clipIndex, editPreset });
@@ -215,6 +218,57 @@ describe('TelegramBot', () => {
       expect(payload.text).not.toContain('\\n');
       const keyboardLabels = payload.reply_markup.keyboard.flat().map((button: { text: string }) => button.text);
       expect(keyboardLabels).toContain('✂️ Edit a Clipped Video');
+    });
+
+    it('starts an automatic viral short edit without a campaign brief and preserves edit options', async () => {
+      const jobId = 'job_0123456789abcdef0123456789abcdef_123456';
+      const clipKey = `jobs/${jobId}/viral-candidate.mp4`;
+      (bot as any).db.getJob.mockResolvedValueOnce({
+        id: jobId,
+        telegram_user_id: 123,
+        status: 'completed',
+        clips_json: JSON.stringify([clipKey]),
+      });
+      mockFetch.mockImplementation(async (url: string) => {
+        if (String(url).includes('/actions/workflows/edit-clip.yml/dispatches')) {
+          return { ok: true, status: 204, text: () => Promise.resolve('') };
+        }
+        return { ok: true, status: 200, json: () => Promise.resolve({ ok: true, result: {} }) };
+      });
+
+      const query: TelegramCallbackQuery = {
+        id: 'viral-edit-query',
+        from: { id: 123, is_bot: false, first_name: 'Test' },
+        message: {
+          message_id: 88,
+          date: Math.floor(Date.now() / 1000),
+          chat: { id: 123, type: 'private' },
+        },
+        chat_instance: 'chat123',
+        data: `es_${jobId}_0_vs`,
+      };
+
+      await bot.handleWebhook({ update_id: 88, callback_query: query });
+
+      const dispatchRequest = mockFetch.mock.calls.find(([url]) =>
+        String(url).includes('/actions/workflows/edit-clip.yml/dispatches')
+      );
+      expect(dispatchRequest).toBeTruthy();
+      const dispatch = JSON.parse(dispatchRequest![1].body as string);
+      expect(dispatch.inputs).toMatchObject({
+        clip_key: clipKey,
+        visual_treatment: 'standard',
+        edit_preset: 'viral_shortform',
+        caption_mode: 'force',
+      });
+      expect(dispatch.inputs).not.toHaveProperty('campaign_brief');
+      expect((bot as any).db.createEditorSession).not.toHaveBeenCalled();
+      const startedMessage = mockFetch.mock.calls
+        .filter(([url]) => String(url).endsWith('/editMessageText'))
+        .map(([, init]) => JSON.parse((init as any).body as string))
+        .find((payload) => payload.text.includes('AI editing started'));
+      expect(startedMessage).toBeTruthy();
+      expect(startedMessage.text).toContain('Viral moment cut (35–60s)');
     });
 
     it('asks for a campaign brief after the user selects a social cut and visual look', async () => {
