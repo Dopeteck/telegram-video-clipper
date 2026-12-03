@@ -68,8 +68,11 @@ def test_process_video_requests_four_quality_clips_and_cjk_fonts():
     run = next(s["run"] for s in steps if s["name"] == "Run Chopify processing")
     assert "'--max-clips', '4'" in run
     assert "'--min-score', '5.5'" in run
-    assert "'--min-len', '60'" in run
-    assert "'--max-len', '180'" in run
+    assert "'--min-len', '35'" in run
+    assert "'--max-len', '60'" in run
+    restore = next(s["run"] for s in steps if s["name"] == "Restore matching transcript from private R2 cache")
+    assert "'min_len': 35" in restore
+    assert "'max_len': 60" in restore
 
 
 def test_process_video_reads_the_fields_the_worker_actually_returns():
