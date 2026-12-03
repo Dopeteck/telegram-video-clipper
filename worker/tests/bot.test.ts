@@ -266,7 +266,7 @@ describe('TelegramBot', () => {
       const startedMessage = mockFetch.mock.calls
         .filter(([url]) => String(url).endsWith('/editMessageText'))
         .map(([, init]) => JSON.parse((init as any).body as string))
-        .find((payload) => payload.text.includes('AI editing started'));
+        .find((payload) => payload.text.includes('Starting the AI editor'));
       expect(startedMessage).toBeTruthy();
       expect(startedMessage.text).toContain('Viral moment cut (35–60s)');
     });
