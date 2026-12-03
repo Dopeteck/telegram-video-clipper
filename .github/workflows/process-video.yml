@@ -598,8 +598,8 @@ jobs:
               'whisper_model': 'medium',
               'device': 'cpu',
               'language': None,
-              'min_len': 60,
-              'max_len': 180,
+              'min_len': 35,
+              'max_len': 60,
               'max_clips': 4,
               'min_score': 5.5,
               'llm': os.environ['AI_MODEL'],
@@ -667,8 +667,8 @@ jobs:
               '--no-preflight',
               '--max-clips', '4',
               '--min-score', '5.5',
-              '--min-len', '60',
-              '--max-len', '180',
+              '--min-len', '35',
+              '--max-len', '60',
           ]
           # This is a model-backed editorial pass, not the keyword heuristic.
           # Strict mode prevents silent fallback to the old selector.
