@@ -27,17 +27,19 @@ const HELP_MESSAGE = `
 • Resume interrupted uploads
 • Process videos into clips with Chopify
 • Upload rights-cleared B-roll footage for the AI editor
-• Send a finished clip to the separate AI editor from Telegram
+• Use /edit for automatic 35–60s viral cuts or a full AI edit
 
 <b>How to Use:</b>
 1. Tap <b>🎬 Upload Video</b> to open the Mini App
 2. Select a video from your gallery or record one
 3. Watch the upload progress
 4. Tap "Start Processing" on completed uploads
-5. Type /edit, choose a finished clip and an edit goal
-6. For a social cut, send the campaign brief when the bot asks for it; the editor will then start automatically
-7. Receive the edited copy directly in Telegram — no GitHub visit needed
-8. Type /cancel to cancel a pending campaign-brief prompt
+5. Type /edit and choose a finished clip
+6. Choose a viral short (35–60s) for an automatic high-retention moment, or choose a full clip edit
+7. Choose Auto, Standard colour, or Podcast monochrome; the viral short keeps the normal editor treatments
+8. For a campaign-specific social cut, send the campaign brief when asked
+9. Receive the edited copy directly in Telegram — no GitHub visit needed
+10. Type /cancel to cancel a pending campaign-brief prompt
 
 <b>Supported Formats:</b> MP4, MOV, MKV, WebM, M4V, AVI
 <b>Max File Size:</b> 2 GB
@@ -46,7 +48,7 @@ For support, contact the bot administrator.
 `;
 
 export type EditorVisualTreatment = 'auto' | 'standard' | 'podcast_monochrome';
-export type EditorEditPreset = 'standard' | 'social_shortform';
+export type EditorEditPreset = 'standard' | 'social_shortform' | 'viral_shortform';
 
 export function parseEditStyleAction(action: string): {
   jobId: string;
@@ -68,6 +70,7 @@ export function parseEditStyleAction(action: string): {
     s: { visualTreatment: 'standard', editPreset: 'standard' },
     p: { visualTreatment: 'podcast_monochrome', editPreset: 'standard' },
     f: { visualTreatment: 'standard', editPreset: 'social_shortform' },
+    v: { visualTreatment: 'auto', editPreset: 'viral_shortform' },
     // New two-part callbacks: edit preset + visual treatment.
     sa: { visualTreatment: 'auto', editPreset: 'standard' },
     ss: { visualTreatment: 'standard', editPreset: 'standard' },
@@ -75,6 +78,9 @@ export function parseEditStyleAction(action: string): {
     fa: { visualTreatment: 'auto', editPreset: 'social_shortform' },
     fs: { visualTreatment: 'standard', editPreset: 'social_shortform' },
     fp: { visualTreatment: 'podcast_monochrome', editPreset: 'social_shortform' },
+    va: { visualTreatment: 'auto', editPreset: 'viral_shortform' },
+    vs: { visualTreatment: 'standard', editPreset: 'viral_shortform' },
+    vp: { visualTreatment: 'podcast_monochrome', editPreset: 'viral_shortform' },
   };
   const selection = selections[styleCode];
 
@@ -100,7 +106,8 @@ export function parseEditPresetAction(action: string): {
   const jobId = parts.slice(1).join('_');
   const editPreset = presetCode === 'f'
     ? 'social_shortform'
-    : presetCode === 's' ? 'standard' : null;
+    : presetCode === 'v' ? 'viral_shortform'
+      : presetCode === 's' ? 'standard' : null;
 
   if (!jobId || !Number.isSafeInteger(clipIndex) || clipIndex < 0 || !editPreset) {
     return null;
@@ -596,7 +603,8 @@ export class TelegramBot {
     };
     const presetLabels: Record<EditorEditPreset, string> = {
       standard: 'Full clip edit',
-      social_shortform: 'Tight social cut (35–60s)',
+      social_shortform: 'Campaign social cut (35–60s)',
+      viral_shortform: 'Viral moment cut (35–60s)',
     };
     const treatmentLabel = `${presetLabels[editPreset]} + ${treatmentLabels[visualTreatment]}`;
 
@@ -614,7 +622,7 @@ export class TelegramBot {
         whisper_model: 'small',
         visual_treatment: visualTreatment,
         edit_preset: editPreset,
-        caption_mode: editPreset === 'social_shortform' ? 'force' : 'auto',
+        caption_mode: editPreset === 'standard' ? 'auto' : 'force',
       };
       if (editPreset === 'social_shortform') {
         inputs.campaign_brief = campaignBrief || '';
@@ -734,16 +742,21 @@ export class TelegramBot {
         `<b>Choose the edit goal</b>\n\nClip: <code>${filename}</code>\n\nFirst choose what the edit should do. You will choose the visual look on the next screen, so you can combine both options.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
           [{ text: '🎬 Full clip edit', callback_data: `em_${job.id}_${clipIndex}_s` }],
-          [{ text: '⚡ Tight social cut · 35–60s', callback_data: `em_${job.id}_${clipIndex}_f` }],
+          [{ text: '🔥 Viral short · 35–60s', callback_data: `em_${job.id}_${clipIndex}_v` }],
+          [{ text: '🎯 Campaign social cut · 35–60s', callback_data: `em_${job.id}_${clipIndex}_f` }],
           [{ text: '🔙 Choose another clip', callback_data: 'edit_back' }],
         ] } });
     }
 
     if (actionType === 'mode') {
       const presetLabel = editPreset === 'social_shortform'
-        ? 'Tight social cut (35–60s)'
-        : 'Full clip edit';
-      const presetCode = editPreset === 'social_shortform' ? 'f' : 's';
+        ? 'Campaign social cut (35–60s)'
+        : editPreset === 'viral_shortform'
+          ? 'Viral moment cut (35–60s)'
+          : 'Full clip edit';
+      const presetCode = editPreset === 'social_shortform'
+        ? 'f'
+        : editPreset === 'viral_shortform' ? 'v' : 's';
       return this.editMessage(chatId, messageId,
         `<b>Choose a visual look</b>\n\nEdit goal: <b>${presetLabel}</b>\n\nThis look will be combined with your selected edit goal.`,
         { parse_mode: 'HTML', reply_markup: { inline_keyboard: [
@@ -767,7 +780,8 @@ export class TelegramBot {
     };
     const presetLabels: Record<EditorEditPreset, string> = {
       standard: 'Full clip edit',
-      social_shortform: 'Tight social cut (35–60s)',
+      social_shortform: 'Campaign social cut (35–60s)',
+      viral_shortform: 'Viral moment cut (35–60s)',
     };
     const treatmentLabel = `${presetLabels[selectedPreset]} + ${treatmentLabels[selectedTreatment]}`;
 
