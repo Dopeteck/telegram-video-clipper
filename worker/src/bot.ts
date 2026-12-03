@@ -36,7 +36,7 @@ const HELP_MESSAGE = `
 4. Tap "Start Processing" on completed uploads
 5. Type /edit and choose a finished clip
 6. Choose a viral short (35–60s) for an automatic high-retention moment, or choose a full clip edit
-7. Choose Auto, Standard colour, or Podcast monochrome; the viral short keeps the normal editor treatments
+7. Choose Auto, Standard colour, or Podcast monochrome; viral shorts keep the source framing (no artificial zoom), preserve existing captions by default, and add one static opening title
 8. For a campaign-specific social cut, send the campaign brief when asked
 9. Receive the edited copy directly in Telegram — no GitHub visit needed
 10. Type /cancel to cancel a pending campaign-brief prompt
