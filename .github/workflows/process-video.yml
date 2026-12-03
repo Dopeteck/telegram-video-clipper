@@ -130,7 +130,10 @@ jobs:
           import subprocess
           import sys
 
-          url = os.environ['SOURCE_URL']
+          from youtube_url import normalize_youtube_url
+
+          # Chat clients may submit a Markdown-wrapped link; yt-dlp needs the raw href.
+          url = normalize_youtube_url(os.environ['SOURCE_URL'])
           job_id = os.environ['JOB_ID']
           temp = os.environ.get('RUNNER_TEMP') or os.environ.get('TEMP') or '/tmp'
           out_tmpl = os.path.join(temp, f'yt_source_{job_id}.%(ext)s')
