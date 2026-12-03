@@ -622,7 +622,7 @@ export class TelegramBot {
         whisper_model: 'small',
         visual_treatment: visualTreatment,
         edit_preset: editPreset,
-        caption_mode: editPreset === 'standard' ? 'auto' : 'force',
+        caption_mode: editPreset === 'social_shortform' ? 'force' : 'auto',
       };
       if (editPreset === 'social_shortform') {
         inputs.campaign_brief = campaignBrief || '';
