@@ -160,6 +160,21 @@ def test_ai_selector_uses_one_global_comparison_and_preserves_candidate_boundari
     assert selected[0]["selection_reasons"]
 
 
+def test_ai_discovery_offers_context_complete_windows_only_up_to_one_minute():
+    groups = [
+        _group(f"Sentence {index} explains a useful part of the same story.", index * 5, index * 5 + 5)
+        for index in range(13)
+    ]
+
+    candidates = score_clips._build_ai_discovery_candidates(
+        groups, min_len=35, max_len=60, pool_size=1
+    )
+    durations = sorted({round(item["end"] - item["start"], 1) for item in candidates})
+
+    assert durations == [35.0, 50.0, 60.0]
+    assert all(35.0 <= duration <= 60.0 for duration in durations)
+
+
 def test_ai_discovery_finds_time_balanced_windows_in_a_long_varied_transcript():
     # 1,439 sentence groups approximates the failed 48-minute job. Vocabulary
     # intentionally changes from sentence to sentence; adjacent sentences do
