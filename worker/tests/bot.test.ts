@@ -259,7 +259,7 @@ describe('TelegramBot', () => {
         clip_key: clipKey,
         visual_treatment: 'standard',
         edit_preset: 'viral_shortform',
-        caption_mode: 'force',
+        caption_mode: 'auto',
       });
       expect(dispatch.inputs).not.toHaveProperty('campaign_brief');
       expect((bot as any).db.createEditorSession).not.toHaveBeenCalled();
